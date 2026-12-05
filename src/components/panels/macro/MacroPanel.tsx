@@ -190,7 +190,7 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
   const message = error ?? status.message;
 
   return (
-    <div className="adv-panel adv-panel-text macro-panel">
+    <div className="adv-panel adv-panel-text adv-panel--grid macro-panel">
       <div className="adv-sectioncontainer macro-card">
         <CardTitle>Macro</CardTitle>
         <CardDivider />
@@ -241,50 +241,6 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
             Open…
           </button>
         </div>
-      </div>
-
-      <div className="adv-sectioncontainer macro-card">
-        <CardTitle>Hotkeys</CardTitle>
-        <CardDivider />
-        <div className="adv-card-desc">
-          Press the record hotkey to start and stop recording, and the play
-          hotkey to start and stop playback. They work in the background, even
-          in games.
-        </div>
-        {(
-          [
-            ["Record", "recordHotkey", recordInputRef, recordConflicts],
-            ["Play", "playHotkey", playInputRef, playConflicts],
-          ] as const
-        ).map(([label, field, ref, conflicts]) => (
-          <div className="adv-row macro-hotkey-row" key={field}>
-            <span className="macro-label">{label}</span>
-            <div className="adv-textbox" style={{ flex: 1 }}>
-              <HotkeyCaptureInput
-                ref={ref}
-                className="adv-textbox-text"
-                value={settings[field]}
-                onChange={(next: string) => void setHotkey(field, next)}
-                style={{
-                  background: "transparent",
-                  border: "none",
-                  outline: "none",
-                  width: "100%",
-                }}
-                conflicts={conflicts}
-                editable={false}
-              />
-            </div>
-            <button
-              type="button"
-              className="adv-hotkey-edit-btn"
-              onClick={() => ref.current?.startListening()}
-              disabled={busy}
-            >
-              Edit
-            </button>
-          </div>
-        ))}
       </div>
 
       <div className="adv-sectioncontainer macro-card">
@@ -363,19 +319,57 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
             ))}
           </div>
         </div>
+      </div>
+
+      <div className="adv-sectioncontainer macro-card">
+        <CardTitle>Hotkeys</CardTitle>
+        <CardDivider />
         <div className="adv-card-desc">
-          {MOVE_MODE_OPTIONS.find((o) => o.value === playback.moveMode)?.hint}
+          Each hotkey starts and stops, even in games.
         </div>
+        {(
+          [
+            ["Record", "recordHotkey", recordInputRef, recordConflicts],
+            ["Play", "playHotkey", playInputRef, playConflicts],
+          ] as const
+        ).map(([label, field, ref, conflicts]) => (
+          <div className="adv-row macro-hotkey-row" key={field}>
+            <span className="macro-label">{label}</span>
+            <div className="adv-textbox" style={{ flex: 1 }}>
+              <HotkeyCaptureInput
+                ref={ref}
+                className="adv-textbox-text"
+                value={settings[field]}
+                onChange={(next: string) => void setHotkey(field, next)}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  outline: "none",
+                  width: "100%",
+                }}
+                conflicts={conflicts}
+                editable={false}
+              />
+            </div>
+            <button
+              type="button"
+              className="adv-hotkey-edit-btn"
+              onClick={() => ref.current?.startListening()}
+              disabled={busy}
+            >
+              Edit
+            </button>
+          </div>
+        ))}
       </div>
 
       <div className="adv-sectioncontainer macro-card">
         <CardTitle>Anti-cheat protection</CardTitle>
         <CardDivider />
         <div className="adv-card-desc">
-          Macros will not record or play while a game with an anti-cheat
-          (Valorant, Fortnite, Apex, CS2…) or an anti-cheat service is running.
-          Automated input in those games can get your account banned. A game
-          missing from the list is not guaranteed to be safe.
+          Macros stay off while a game with an anti-cheat (Valorant, Fortnite,
+          Apex, CS2…) runs, since automated input can get you banned. A game
+          missing from the list is not guaranteed safe.
         </div>
         <div className="adv-row">
           <button

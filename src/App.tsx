@@ -116,7 +116,7 @@ function getPanelSize(tab: Tab, hasUpdate: boolean, firstRunOpen: boolean) {
   if (tab === "settings") return { width: 700, height: 720 + extra };
   if (tab === "zones") return { width: 700, height: 700 + extra };
   if (tab === "click-points") return { width: 550, height: 600 + extra };
-  if (tab === "macro") return { width: 620, height: 720 + extra };
+  if (tab === "macro") return { width: 900, height: 520 + extra };
   return { width: 900, height: 469 + extra };
 }
 

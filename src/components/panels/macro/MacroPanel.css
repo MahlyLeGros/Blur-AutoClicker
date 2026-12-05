@@ -1,6 +1,22 @@
-.macro-panel {
+/* Sized to fit without scrolling. If the window is shrunk or the text is
+   scaled up, it scrolls with the same scrollbar as the settings panel. */
+.adv-panel--grid.macro-panel {
   overflow-y: auto;
-  gap: 0;
+}
+
+.macro-panel::-webkit-scrollbar {
+  width: 0.375rem;
+  background: var(--bg-elevated);
+  border-radius: var(--radius-md);
+}
+
+.macro-panel::-webkit-scrollbar-thumb {
+  background: var(--text-dim);
+  border-radius: var(--radius-sm);
+}
+
+.macro-panel::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-hover, #777777);
 }
 
 .macro-card {
@@ -109,7 +125,7 @@
   font-family: var(--font-family-base);
   font-size: 0.875rem;
   color: var(--text-muted);
-  min-width: 8.5rem;
+  min-width: 7.5rem;
 }
 
 .macro-hotkey-row .macro-label {

@@ -26,7 +26,7 @@ use serde::Serialize;
 use settings::MacroSettings;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -101,8 +101,34 @@ pub fn current_status() -> MacroStatus {
     with_ctrl(|c| status_of(c))
 }
 
+/// True while a macro records or plays. The tray icon and the on-screen
+/// indicator show it the same way as a running clicker.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn is_active() -> bool {
+    ACTIVE.load(Ordering::SeqCst)
+}
+
+/// What the on-screen indicator should show: a red REC dot while recording,
+/// the usual cursor otherwise.
+pub fn indicator_mode() -> &'static str {
+    if !is_active() {
+        return "clicker";
+    }
+    match current_status().state {
+        MacroState::Recording => "macroRecord",
+        MacroState::Playing => "macroPlay",
+        MacroState::Idle => "clicker",
+    }
+}
+
 fn emit(app: &AppHandle) {
-    let _ = app.emit(STATUS_EVENT, current_status());
+    let status = current_status();
+    let active = status.state != MacroState::Idle;
+    if ACTIVE.swap(active, Ordering::SeqCst) != active {
+        crate::icon::set_app_icons(app);
+    }
+    let _ = app.emit(STATUS_EVENT, status);
 }
 
 // ---------------------------------------------------------------------------

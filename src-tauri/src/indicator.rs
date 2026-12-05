@@ -506,7 +506,7 @@ fn start_preview_timer(app: &AppHandle) {
 }
 
 fn is_clicker_running(app: &AppHandle) -> bool {
-    app.state::<ClickerState>().running.load(Ordering::SeqCst)
+    app.state::<ClickerState>().running.load(Ordering::SeqCst) || crate::macros::is_active()
 }
 
 fn settings_initialized(app: &AppHandle) -> bool {
@@ -602,6 +602,8 @@ pub struct IndicatorStatus {
     pub background_mode: String,
     pub background_strength: u32,
     pub background_pad: f64,
+    /// "clicker", "macroPlay" or "macroRecord": what the indicator stands for.
+    pub mode: &'static str,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -634,6 +636,7 @@ fn config_payload(config: &IndicatorConfig) -> IndicatorStatus {
         background_mode: config.background_mode.clone(),
         background_strength: config.background_strength.min(100),
         background_pad: background_pad(config),
+        mode: crate::macros::indicator_mode(),
     }
 }
 

@@ -16,6 +16,8 @@ interface IndicatorStatus {
   backgroundMode: string;
   backgroundStrength: number;
   backgroundPad: number;
+  /** "clicker", "macroPlay" or "macroRecord". */
+  mode?: string;
 }
 
 interface PulsePayload {
@@ -85,6 +87,7 @@ function applyStatus(status: IndicatorStatus) {
     String(Math.min(100, Math.max(0, status.backgroundStrength)) / 100),
   );
   root.dataset.theme = status.theme === "light" ? "light" : "dark";
+  root.dataset.mode = status.mode ?? "clicker";
   const hasBackground =
     status.backgroundMode === "card" || status.backgroundMode === "shadow";
   if (card) {

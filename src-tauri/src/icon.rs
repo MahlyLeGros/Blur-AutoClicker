@@ -470,7 +470,8 @@ pub fn set_app_icons(app: &AppHandle) {
     // `Err` means the app is shutting down and the main-thread queue is gone.
     if let Err(e) = app.run_on_main_thread(move || {
         let state = handle.state::<ClickerState>();
-        let running = state.running.load(Ordering::SeqCst);
+        // A recording or playing macro looks like a running clicker.
+        let running = state.running.load(Ordering::SeqCst) || crate::macros::is_active();
         crate::indicator::set_active(&handle, running);
 
         let (icon_enabled, is_dark) = {

@@ -67,6 +67,7 @@ import { restartAsAdministrator, restartWithoutAdministrator } from "./restart";
 import { clickSoundIntervalMs } from "./clickSound";
 import { holdModePatch } from "./cadence";
 import { playClickerSound, stopClickerSounds } from "./soundPlayback";
+import { MACRO_STATUS_EVENT, type MacroStatus } from "./macroModel";
 import FirstRunSetup from "./components/FirstRunSetup";
 import { webviewZoom } from "./uiScale";
 import {
@@ -1050,6 +1051,35 @@ export default function App() {
       cleanup?.();
     };
   }, [checkDonationMilestone]);
+
+  // Macros give the same start and stop chimes as the clicker.
+  useEffect(() => {
+    let cleanup: (() => void) | undefined;
+    let wasActive: boolean | null = null;
+
+    listen<MacroStatus>(MACRO_STATUS_EVENT, (event) => {
+      const nowActive = event.payload.state !== "idle";
+      if (wasActive !== null && wasActive !== nowActive) {
+        void playClickerSound(
+          nowActive ? "enable" : "disable",
+          uiSettingsRef.current,
+        );
+      }
+      wasActive = nowActive;
+    })
+      .then((unlisten) => {
+        cleanup = unlisten;
+      })
+      .catch((err) => {
+        logDiagnostic("App.macroStatusListener", {
+          error: String(err),
+        });
+      });
+
+    return () => {
+      cleanup?.();
+    };
+  }, []);
 
   const clickSoundInterval = clickSoundIntervalMs(settings);
   const clickSoundActive =

@@ -15,6 +15,7 @@ mod hotkeys;
 mod icon;
 mod indicator;
 mod logging;
+mod macros;
 mod notifications;
 mod overlay;
 mod session_end;
@@ -895,6 +896,14 @@ If you extracted the app to a folder you cannot write to (such as Program Files)
             ui_commands::preview_indicator,
             ui_commands::debug_trigger_panic,
             ui_commands::debug_trigger_crash,
+            macros::macro_get_status,
+            macros::macro_start_recording,
+            macros::macro_stop_recording,
+            macros::macro_play,
+            macros::macro_stop,
+            macros::macro_save_file,
+            macros::macro_load_file,
+            macros::macro_open_blocklist,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

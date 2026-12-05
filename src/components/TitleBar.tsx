@@ -14,6 +14,7 @@ import {
   LayersIcon,
   LayoutGridIcon,
   MouseIcon,
+  RepeatIcon,
 } from "@animateicons/react/lucide";
 import type { AnimatedIcon } from "./animatedIcon";
 import type { Tab } from "../App";
@@ -129,6 +130,14 @@ const TAB_ITEMS: readonly TabItem[] = [
     activeBg: "hsla(180, 75%, 40%, 0.14)",
     activeFocusRing: "hsla(180, 75%, 40%, 0.35)",
     icon: CircleDotIcon,
+  },
+  {
+    value: "macro",
+    label: "Macro",
+    color: "hsl(340 75% 58%)",
+    activeBg: "hsla(340, 75%, 58%, 0.14)",
+    activeFocusRing: "hsla(340, 75%, 58%, 0.35)",
+    icon: RepeatIcon,
   },
 ] as const;
 

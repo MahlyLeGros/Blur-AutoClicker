@@ -553,6 +553,7 @@ fn setup_hotkeys(app: &AppHandle) -> Result<(), std::io::Error> {
     };
 
     start_hotkey_listener(app.clone());
+    macros::start_hotkey_poller(app.clone());
     if let Err(err) = register_hotkey_inner(app, initial_hotkey) {
         log::warn!("[Hotkeys] startup registration failed: {err}");
         *app.state::<ClickerState>()
@@ -904,6 +905,8 @@ If you extracted the app to a folder you cannot write to (such as Program Files)
             macros::macro_save_file,
             macros::macro_load_file,
             macros::macro_open_blocklist,
+            macros::macro_get_settings,
+            macros::macro_set_settings,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

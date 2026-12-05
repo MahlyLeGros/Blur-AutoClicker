@@ -3,6 +3,7 @@
 //! - `model`: file format and recording buffer (pure, tested)
 //! - `playback`: playback options and rules (pure, tested)
 //! - `guard`: anti-cheat blocklist (pure, tested)
+//! - `settings`: hotkeys and playback preferences (pure, tested)
 //! - `recorder` / `player` / `native`: the Windows side
 //! - this file: the controller the Tauri commands talk to
 
@@ -12,14 +13,17 @@ mod native;
 pub mod playback;
 mod player;
 mod recorder;
+pub mod settings;
 
 use crate::error::{poisoned_inner, AppError, AppResult};
+use crate::hotkeys::{is_binding_pressed_for_feature, parse_hotkey_binding, HotkeyBinding};
 use crate::ClickerState;
 use model::Macro;
 use playback::PlaybackOptions;
 use player::{PlayOutcome, PlayerHandle};
 use recorder::RecorderHandle;
 use serde::Serialize;
+use settings::MacroSettings;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,6 +33,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub const STATUS_EVENT: &str = "macro-status";
 const WATCH_INTERVAL: Duration = Duration::from_millis(500);
+const HOTKEY_POLL_INTERVAL: Duration = Duration::from_millis(15);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,16 +108,93 @@ fn emit(app: &AppHandle) {
 // ---------------------------------------------------------------------------
 // Anti-cheat blocklist
 
-pub fn blocklist_path(app: &AppHandle) -> AppResult<PathBuf> {
+/// Same folder as settings.json (portable data folder in portable mode).
+fn data_file(app: &AppHandle, name: &str) -> AppResult<PathBuf> {
     if crate::portable::is_portable() {
         if let Some(dir) = crate::portable::data_dir() {
-            return Ok(dir.join(guard::BLOCKLIST_FILE_NAME));
+            return Ok(dir.join(name));
         }
     }
     app.path()
         .app_data_dir()
-        .map(|dir| dir.join(guard::BLOCKLIST_FILE_NAME))
+        .map(|dir| dir.join(name))
         .map_err(|err| AppError::State(format!("app data directory unavailable: {err}")))
+}
+
+pub fn blocklist_path(app: &AppHandle) -> AppResult<PathBuf> {
+    data_file(app, guard::BLOCKLIST_FILE_NAME)
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+
+static SETTINGS: Mutex<Option<MacroSettings>> = Mutex::new(None);
+
+pub fn current_settings(app: &AppHandle) -> MacroSettings {
+    let mut guard = SETTINGS.lock().unwrap_or_else(poisoned_inner);
+    guard
+        .get_or_insert_with(|| {
+            data_file(app, settings::SETTINGS_FILE_NAME)
+                .ok()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .map(|body| MacroSettings::from_json_or_default(&body))
+                .unwrap_or_default()
+        })
+        .clone()
+}
+
+pub fn update_settings(app: &AppHandle, next: MacroSettings) -> AppResult<MacroSettings> {
+    let next = next.sanitized();
+    let record = parse_hotkey_binding(&next.record_hotkey)?;
+    let play = parse_hotkey_binding(&next.play_hotkey)?;
+    if record == play {
+        return Err(AppError::HotkeyConflict(
+            "Record and play need different hotkeys".into(),
+        ));
+    }
+    let path = data_file(app, settings::SETTINGS_FILE_NAME)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let body = serde_json::to_string_pretty(&next).map_err(|e| {
+        AppError::InvalidSetting(format!("macro settings could not be written: {e}"))
+    })?;
+    std::fs::write(&path, body)?;
+    *SETTINGS.lock().unwrap_or_else(poisoned_inner) = Some(next.clone());
+    Ok(next)
+}
+
+/// Virtual keys to trim from the ends of a recording: the record hotkey's
+/// main keys plus any modifiers it uses (both sides).
+fn hotkey_vks(binding: &HotkeyBinding) -> Vec<u16> {
+    const CTRL: [u16; 3] = [0x11, 0xA2, 0xA3];
+    const SHIFT: [u16; 3] = [0x10, 0xA0, 0xA1];
+    const ALT: [u16; 3] = [0x12, 0xA4, 0xA5];
+    const WIN: [u16; 2] = [0x5B, 0x5C];
+    let mut vks: Vec<u16> = binding
+        .main_vks
+        .iter()
+        .filter_map(|v| u16::try_from(*v).ok())
+        .collect();
+    if binding.ctrl || binding.left_ctrl || binding.right_ctrl {
+        vks.extend(CTRL);
+    }
+    if binding.shift || binding.left_shift || binding.right_shift {
+        vks.extend(SHIFT);
+    }
+    if binding.alt || binding.left_alt || binding.right_alt {
+        vks.extend(ALT);
+    }
+    if binding.super_key || binding.left_super || binding.right_super {
+        vks.extend(WIN);
+    }
+    vks
+}
+
+fn record_hotkey_vks(app: &AppHandle) -> Vec<u16> {
+    parse_hotkey_binding(&current_settings(app).record_hotkey)
+        .map(|b| hotkey_vks(&b))
+        .unwrap_or_default()
 }
 
 /// Reads the user's blocklist, creating it with the defaults the first time.
@@ -174,12 +256,11 @@ pub fn start_recording(app: &AppHandle) -> AppResult<MacroStatus> {
     Ok(current_status())
 }
 
-fn finish_recording(c: &mut Controller, message: Option<String>) -> bool {
+fn finish_recording(c: &mut Controller, message: Option<String>, strip_vks: &[u16]) -> bool {
     let Some(rec) = c.recorder.take() else {
         return false;
     };
-    // Hotkey keys are stripped once hotkeys exist (step 3).
-    let (mac, truncated) = rec.stop("Macro", &[]);
+    let (mac, truncated) = rec.stop("Macro", strip_vks);
     log::info!(
         "[Macro] Recording stopped: {} events, {} ms",
         mac.events.len(),
@@ -192,7 +273,8 @@ fn finish_recording(c: &mut Controller, message: Option<String>) -> bool {
 }
 
 pub fn stop_recording(app: &AppHandle) -> AppResult<MacroStatus> {
-    with_ctrl(|c| finish_recording(c, None));
+    let vks = record_hotkey_vks(app);
+    with_ctrl(|c| finish_recording(c, None, &vks));
     emit(app);
     Ok(current_status())
 }
@@ -250,7 +332,8 @@ fn outcome_message(outcome: &PlayOutcome) -> String {
 
 /// Stops whatever is running. Used by the stop hotkey and on exit.
 pub fn stop_all(app: &AppHandle, reason: &str) {
-    with_ctrl(|c| finish_recording(c, None));
+    let vks = record_hotkey_vks(app);
+    with_ctrl(|c| finish_recording(c, None, &vks));
     let _ = stop_playback(app, reason);
 }
 
@@ -289,7 +372,8 @@ fn spawn_watcher(app: AppHandle, list: HashSet<String>) {
                 let msg = guard::blocked_message(&program);
                 log::warn!("[Macro] {msg}");
                 if recording {
-                    with_ctrl(|c| finish_recording(c, Some(msg)));
+                    let vks = record_hotkey_vks(&app);
+                    with_ctrl(|c| finish_recording(c, Some(msg), &vks));
                     emit(&app);
                 } else {
                     let _ = stop_playback(&app, &msg);
@@ -298,6 +382,95 @@ fn spawn_watcher(app: AppHandle, list: HashSet<String>) {
             }
             if recording {
                 emit(&app);
+            }
+        });
+}
+
+// ---------------------------------------------------------------------------
+// Hotkeys: record toggles recording, play toggles playback.
+
+fn set_message(app: &AppHandle, message: String) {
+    with_ctrl(|c| c.message = Some(message));
+    emit(app);
+}
+
+fn on_record_hotkey(app: &AppHandle) {
+    let state = current_status().state;
+    let result = match state {
+        MacroState::Idle => start_recording(app).map(|_| ()),
+        MacroState::Recording => stop_recording(app).map(|_| ()),
+        MacroState::Playing => Ok(()),
+    };
+    if let Err(e) = result {
+        set_message(app, e.to_string());
+    }
+}
+
+fn on_play_hotkey(app: &AppHandle) {
+    let state = current_status().state;
+    let result = match state {
+        MacroState::Idle => play(app, current_settings(app).playback).map(|_| ()),
+        MacroState::Playing => stop_playback(app, "Stopped from hotkey").map(|_| ()),
+        // Like TinyTask: the play key also ends a recording.
+        MacroState::Recording => stop_recording(app).map(|_| ()),
+    };
+    if let Err(e) = result {
+        set_message(app, e.to_string());
+    }
+}
+
+/// Polls the macro hotkeys. Runs for the app's lifetime.
+pub fn start_hotkey_poller(app: AppHandle) {
+    let _ = std::thread::Builder::new()
+        .name("macro-hotkeys".into())
+        .spawn(move || {
+            let mut cached: Option<(String, String, Option<HotkeyBinding>, Option<HotkeyBinding>)> =
+                None;
+            let mut record_was = false;
+            let mut play_was = false;
+            loop {
+                std::thread::sleep(HOTKEY_POLL_INTERVAL);
+                let clicker = app.state::<ClickerState>();
+                let capture = clicker.hotkey_capture_active.load(Ordering::SeqCst);
+                let strict = clicker
+                    .settings
+                    .lock()
+                    .unwrap_or_else(poisoned_inner)
+                    .strict_hotkey_modifiers;
+
+                let s = current_settings(&app);
+                let stale = cached
+                    .as_ref()
+                    .is_none_or(|(r, p, _, _)| *r != s.record_hotkey || *p != s.play_hotkey);
+                if stale {
+                    cached = Some((
+                        s.record_hotkey.clone(),
+                        s.play_hotkey.clone(),
+                        parse_hotkey_binding(&s.record_hotkey).ok(),
+                        parse_hotkey_binding(&s.play_hotkey).ok(),
+                    ));
+                }
+                let Some((_, _, record_b, play_b)) = cached.as_ref() else {
+                    continue;
+                };
+
+                // While a macro plays, only physical key presses count.
+                let allow_polled = current_status().state != MacroState::Playing;
+                let pressed = |b: &Option<HotkeyBinding>| {
+                    b.as_ref()
+                        .is_some_and(|b| is_binding_pressed_for_feature(b, strict, allow_polled))
+                };
+                let record_now = !capture && pressed(record_b);
+                let play_now = !capture && pressed(play_b);
+
+                if record_now && !record_was {
+                    on_record_hotkey(&app);
+                }
+                if play_now && !play_was {
+                    on_play_hotkey(&app);
+                }
+                record_was = record_now;
+                play_was = play_now;
             }
         });
 }
@@ -374,6 +547,16 @@ pub fn macro_save_file(path: String) -> AppResult<()> {
 #[tauri::command]
 pub fn macro_load_file(app: AppHandle, path: String) -> AppResult<MacroStatus> {
     load_from_file(&app, &path)
+}
+
+#[tauri::command]
+pub fn macro_get_settings(app: AppHandle) -> MacroSettings {
+    current_settings(&app)
+}
+
+#[tauri::command]
+pub fn macro_set_settings(app: AppHandle, settings: MacroSettings) -> AppResult<MacroSettings> {
+    update_settings(&app, settings)
 }
 
 /// Creates the blocklist file if needed and opens it in the default editor.

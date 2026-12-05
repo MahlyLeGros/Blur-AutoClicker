@@ -87,12 +87,14 @@ const ZonesPanel = lazy(() => import("./components/panels/zones/ZonesPanel"));
 const SettingsPanel = lazy(
   () => import("./components/panels/settings/SettingsPanel"),
 );
+const MacroPanel = lazy(() => import("./components/panels/macro/MacroPanel"));
 const ClickPointsPanel = lazy(
   () => import("./components/panels/click-points/ClickPointsPanel"),
 );
 const TitleBar = lazy(() => import("./components/TitleBar"));
 const StatusBar = lazy(() => import("./components/StatusBar"));
-export type Tab = "simple" | "advanced" | "zones" | "settings" | "click-points";
+export type Tab =
+  "simple" | "advanced" | "zones" | "settings" | "click-points" | "macro";
 
 const BACKEND_SETTINGS_SCHEMA_VERSION = 11;
 const MAX_DROPDOWN_OVERFLOW_BOTTOM = 220;
@@ -114,6 +116,7 @@ function getPanelSize(tab: Tab, hasUpdate: boolean, firstRunOpen: boolean) {
   if (tab === "settings") return { width: 700, height: 720 + extra };
   if (tab === "zones") return { width: 700, height: 700 + extra };
   if (tab === "click-points") return { width: 550, height: 600 + extra };
+  if (tab === "macro") return { width: 620, height: 720 + extra };
   return { width: 900, height: 469 + extra };
 }
 
@@ -1513,7 +1516,8 @@ export default function App() {
       setTab(nextTab);
       invoke("breadcrumb", { action: `tab:${nextTab}` }).catch(() => {});
 
-      if (nextTab === "settings") return;
+      // The macro tab is not a saved panel (lastPanel only knows the clicker tabs).
+      if (nextTab === "settings" || nextTab === "macro") return;
       if (committedSettingsRef.current.lastPanel === nextTab) return;
 
       updateSettings({
@@ -2104,6 +2108,12 @@ export default function App() {
               running={status.running}
               activeClickPointIndex={status.activeClickPointIndex}
               activeClickPointTick={status.activeClickPointTick}
+            />
+          )}
+          {tab === "macro" && (
+            <MacroPanel
+              clickerHotkey={settings.hotkey}
+              clickerRunning={status.running}
             />
           )}
           {tab === "zones" && (

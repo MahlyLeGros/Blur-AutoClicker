@@ -997,6 +997,23 @@ fn is_cursor_over_own_window() -> bool {
     }
 }
 
+/// For features outside the clicker (macros). When the hooks run, only
+/// physical input counts, so keys a macro replays cannot trigger its own
+/// hotkeys. `allow_polled` also accepts the GetAsyncKeyState answer, which is
+/// safe while nothing is being injected.
+pub(crate) fn is_binding_pressed_for_feature(
+    binding: &HotkeyBinding,
+    strict: bool,
+    allow_polled: bool,
+) -> bool {
+    if HOOKS_ACTIVE.load(Ordering::Relaxed) {
+        is_hotkey_binding_pressed_physical(binding, strict)
+            || (allow_polled && is_hotkey_binding_pressed(binding, strict))
+    } else {
+        allow_polled && is_hotkey_binding_pressed(binding, strict)
+    }
+}
+
 fn is_hotkey_binding_pressed_physical(binding: &HotkeyBinding, strict: bool) -> bool {
     let lctrl_down = is_physical_vk_down(VK_LCONTROL as i32);
     let rctrl_down = is_physical_vk_down(VK_RCONTROL as i32);

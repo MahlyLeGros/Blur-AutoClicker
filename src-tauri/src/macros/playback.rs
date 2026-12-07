@@ -81,15 +81,6 @@ impl PlaybackOptions {
     pub fn has_more_after(&self, finished_runs: u32) -> bool {
         self.loops_forever() || finished_runs < self.repeat
     }
-
-    /// The mode that applies right now.
-    pub fn mode_for(&self, mouse_captured: bool) -> MoveMode {
-        if mouse_captured {
-            self.game_move
-        } else {
-            self.desktop_move
-        }
-    }
 }
 
 /// Time from the start of a run at which an event recorded at `t_us` plays.
@@ -346,8 +337,6 @@ mod tests {
         }
         assert!(returns_to_start_in_games(&opts(Relative, Absolute)));
         assert!(!returns_to_start_in_games(&opts(Absolute, Relative)));
-        assert_eq!(opts(Absolute, Relative).mode_for(true), Relative);
-        assert_eq!(opts(Absolute, Relative).mode_for(false), Absolute);
     }
 
     #[test]

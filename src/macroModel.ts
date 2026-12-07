@@ -61,12 +61,12 @@ export const MOVE_MODE_OPTIONS: readonly {
   },
   {
     value: "absolute",
-    label: "Positions",
+    label: "Absolute",
     hint: "Always move the cursor to the recorded positions, like TinyTask.",
   },
   {
     value: "relative",
-    label: "Raw",
+    label: "Relative",
     hint: "Always replay raw mouse movement, for games that lock the cursor.",
   },
 ];

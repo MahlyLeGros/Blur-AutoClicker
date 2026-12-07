@@ -1,7 +1,11 @@
-/* Sized to fit without scrolling. If the window is shrunk or the text is
-   scaled up, it scrolls with the same scrollbar as the settings panel. */
+/* Two rows of two cards. Each row is as tall as its taller card, and the
+   window is sized to the content, so nothing is left empty. If the text is
+   scaled up enough to overflow, the panel scrolls with the same scrollbar as
+   the settings panel. */
 .adv-panel--grid.macro-panel {
   overflow-y: auto;
+  align-content: stretch;
+  grid-template-rows: auto auto;
 }
 
 .macro-panel::-webkit-scrollbar {
@@ -20,8 +24,22 @@
 }
 
 .macro-card {
-  flex: none;
+  display: flex;
+  flex-direction: column;
 }
+
+.macro-card-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.macro-card-icon {
+  display: inline-flex;
+  color: var(--text-dim);
+}
+
+/* ---- Macro card ---- */
 
 .macro-status {
   display: flex;
@@ -30,7 +48,7 @@
   font-family: var(--font-family-base);
   font-size: 0.875rem;
   color: var(--text-primary);
-  margin: 0.25rem 0 0.5rem;
+  margin-bottom: 0.5rem;
 }
 
 .macro-status-dot {
@@ -63,24 +81,40 @@
   }
 }
 
+/* Fills the space next to the taller Playback card; at least two lines tall
+   so the card does not jump when a message appears. */
 .macro-message {
   font-family: var(--font-family-base);
   font-size: 0.75rem;
+  line-height: 1.35;
   color: var(--text-muted);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  padding: 0.375rem 0.5rem;
-  margin-bottom: 0.5rem;
+  padding: 0.3125rem 0.5rem;
+  flex: 1;
+  min-height: calc(2 * 1.35em + 0.625rem + 2px);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.macro-message[data-hint="true"] {
+  color: var(--text-dim);
 }
 
 .macro-actions {
+  display: flex;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-top: auto;
+  padding-top: 0.5rem;
 }
 
-.macro-btn {
-  flex: 1;
+.macro-btn,
+.macro-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
   height: var(--adv-control-height);
   font-family: var(--font-family-base);
   font-size: 0.9375rem;
@@ -95,13 +129,30 @@
     background 0.2s ease;
 }
 
-.macro-btn:hover:not(:disabled) {
+.macro-btn {
+  flex: 1;
+}
+
+.macro-icon-btn {
+  flex: none;
+  width: var(--adv-control-height);
+  padding: 0;
+  color: var(--text-muted);
+}
+
+.macro-btn:hover:not(:disabled),
+.macro-icon-btn:hover:not(:disabled) {
   border-color: var(--accent-ring);
 }
 
-.macro-btn:disabled {
+.macro-btn:disabled,
+.macro-icon-btn:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.macro-btn--record svg {
+  color: hsl(0 80% 58%);
 }
 
 .macro-btn--record.active {
@@ -109,25 +160,69 @@
   border-color: hsla(0, 80%, 58%, 0.5);
 }
 
+.macro-btn--play svg {
+  color: var(--accent);
+}
+
 .macro-btn--play.active {
   background: var(--accent-soft);
   border-color: var(--accent-ring);
 }
 
-.macro-hotkey-row,
-.macro-field-row {
-  gap: 8px;
+/* ---- Playback card: icon | label | control ---- */
+
+.macro-grid {
+  display: grid;
+  grid-template-columns: 16px auto 1fr;
+  column-gap: 0.5rem;
+  row-gap: 0.375rem;
   align-items: center;
-  margin-bottom: 8px;
+}
+
+.macro-grid > .adv-seg-group {
+  justify-self: start;
+}
+
+.macro-inline {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.macro-row-icon {
+  display: inline-flex;
+  color: var(--text-dim);
+}
+
+.macro-inline .macro-row-icon {
+  margin-left: 0.75rem;
 }
 
 .macro-label {
   font-family: var(--font-family-base);
   font-size: 0.875rem;
   color: var(--text-muted);
-  min-width: 7.5rem;
+  white-space: nowrap;
 }
 
-.macro-hotkey-row .macro-label {
-  min-width: 3.5rem;
+/* ---- Hotkeys card ---- */
+
+.macro-hotkey-row {
+  gap: 8px;
+  align-items: center;
+}
+
+.macro-hotkey-row + .macro-hotkey-row {
+  margin-top: 0.375rem;
+}
+
+.macro-label--short {
+  min-width: 3.25rem;
+}
+
+/* ---- Anti-cheat card ---- */
+
+.macro-anticheat-desc {
+  margin: 0;
 }

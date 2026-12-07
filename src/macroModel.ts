@@ -58,27 +58,6 @@ export const DEFAULT_MACRO_SETTINGS: MacroSettings = {
   },
 };
 
-export const MOVE_MODE_OPTIONS: readonly {
-  value: MoveMode;
-  label: string;
-}[] = [
-  { value: "absolute", label: "Absolute" },
-  { value: "relative", label: "Relative" },
-];
-
-/** One line explaining the two chosen modes. */
-export function describeMoveModes(desktop: MoveMode, game: MoveMode): string {
-  const d =
-    desktop === "absolute"
-      ? "desktop: each run ends back where the recording started"
-      : "desktop: each run continues from the cursor";
-  const g =
-    game === "absolute"
-      ? "3D games: the camera turns back to where it started"
-      : "3D games: the camera continues from where it is";
-  return `On the ${d}. In ${g}.`;
-}
-
 export const MACRO_FILE_FILTERS = [
   { name: "Blur macro", extensions: ["blurmacro"] },
 ];

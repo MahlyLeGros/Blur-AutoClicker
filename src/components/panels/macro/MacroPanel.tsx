@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -10,12 +16,10 @@ import {
   GAP_MAX_MS,
   MACRO_FILE_FILTERS,
   MACRO_STATUS_EVENT,
-  MOVE_MODE_OPTIONS,
   REPEAT_MAX,
   SPEED_MAX,
   SPEED_MIN,
   defaultMacroFileName,
-  describeMoveModes,
   describeStatus,
   sanitizePlayback,
   type MacroSettings,
@@ -28,7 +32,54 @@ import HotkeyCaptureInput, {
 import { CardDivider, NumInput } from "../advanced/sections/shared";
 import "../advanced/AdvancedPanel.css";
 import "../advanced/sections/shared.css";
+import {
+  FolderOpenIcon,
+  GamepadIcon,
+  GaugeIcon,
+  KeyboardIcon,
+  MacroIcon,
+  MonitorIcon,
+  PlayIcon,
+  PlaybackIcon,
+  RecordDotIcon,
+  RepeatIcon,
+  SaveIcon,
+  ShieldIcon,
+  StopIcon,
+  TimerIcon,
+} from "./MacroIcons";
 import "./MacroPanel.css";
+
+const REPEAT_OPTIONS = [
+  { value: "times", label: "Times" },
+  { value: "loop", label: "Loop" },
+] as const;
+
+const DESKTOP_MOVE_OPTIONS = [
+  {
+    value: "absolute",
+    label: "Absolute",
+    title: "Each run starts back where the recording started.",
+  },
+  {
+    value: "relative",
+    label: "Relative",
+    title: "Each run continues from where the cursor is.",
+  },
+] as const;
+
+const GAME_MOVE_OPTIONS = [
+  {
+    value: "absolute",
+    label: "Absolute",
+    title: "At the end of each run the camera turns back to where it started.",
+  },
+  {
+    value: "relative",
+    label: "Relative",
+    title: "The camera continues from where it is.",
+  },
+] as const;
 
 interface Props {
   /** The auto clicker's own hotkey, to flag conflicts. */
@@ -40,10 +91,48 @@ function errorText(err: unknown): string {
   return typeof err === "string" ? err : String(err);
 }
 
-function CardTitle({ children }: { children: string }) {
+function CardTitle({
+  icon,
+  children,
+  aside,
+}: {
+  icon: ReactNode;
+  children: string;
+  aside?: ReactNode;
+}) {
   return (
     <div className="adv-card-header">
-      <span className="adv-card-title">{children}</span>
+      <div className="macro-card-heading">
+        <span className="macro-card-icon">{icon}</span>
+        <span className="adv-card-title">{children}</span>
+      </div>
+      {aside}
+    </div>
+  );
+}
+
+function SegToggle<T extends string>({
+  value,
+  options,
+  onChange,
+}: {
+  value: T;
+  options: readonly { value: T; label: string; title?: string }[];
+  onChange: (next: T) => void;
+}) {
+  return (
+    <div className="adv-seg-group">
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          title={option.title}
+          className={`adv-seg-btn ${value === option.value ? "active" : ""}`}
+          onClick={() => onChange(option.value)}
+        >
+          {option.label}
+        </button>
+      ))}
     </div>
   );
 }
@@ -188,30 +277,37 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
       ? ["Record macro"]
       : []),
   ];
-  const message = error ?? status.message;
+  const message =
+    error ??
+    status.message ??
+    `Press ${settings.recordHotkey.toUpperCase()} to record and ${settings.playHotkey.toUpperCase()} to play, from anywhere.`;
 
   return (
     <div className="adv-panel adv-panel-text adv-panel--grid macro-panel">
       <div className="adv-sectioncontainer macro-card">
-        <CardTitle>Macro</CardTitle>
+        <CardTitle icon={<MacroIcon size={20} />}>Macro</CardTitle>
         <CardDivider />
         <div className="macro-status" data-state={status.state}>
           <span className="macro-status-dot" aria-hidden="true" />
           <span>{describeStatus(status, playback.repeat)}</span>
         </div>
-        {message && (
-          <div className="macro-message" role="status">
-            {message}
-          </div>
-        )}
-        <div className="adv-row macro-actions">
+        <div
+          className="macro-message"
+          data-hint={!error && !status.message}
+          role="status"
+          title={message}
+        >
+          {message}
+        </div>
+        <div className="macro-actions">
           <button
             type="button"
             className={`macro-btn macro-btn--record ${recording ? "active" : ""}`}
             onClick={handleRecord}
             disabled={playing || (!recording && clickerRunning)}
           >
-            {recording ? "Stop recording" : "Record"}
+            {recording ? <StopIcon /> : <RecordDotIcon />}
+            {recording ? "Stop" : "Record"}
           </button>
           <button
             type="button"
@@ -221,122 +317,120 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
               recording || (!playing && (!status.hasMacro || clickerRunning))
             }
           >
+            {playing ? <StopIcon /> : <PlayIcon />}
             {playing ? "Stop" : "Play"}
           </button>
-        </div>
-        <div className="adv-row macro-actions">
           <button
             type="button"
-            className="adv-secondary-btn"
+            className="macro-icon-btn"
             onClick={handleSave}
             disabled={busy || !status.hasMacro}
+            title="Save macro to a file"
+            aria-label="Save macro"
           >
-            Save…
+            <SaveIcon />
           </button>
           <button
             type="button"
-            className="adv-secondary-btn"
+            className="macro-icon-btn"
             onClick={handleLoad}
             disabled={busy}
+            title="Open a macro file"
+            aria-label="Open macro"
           >
-            Open…
+            <FolderOpenIcon />
           </button>
         </div>
       </div>
 
       <div className="adv-sectioncontainer macro-card">
-        <CardTitle>Playback</CardTitle>
+        <CardTitle icon={<PlaybackIcon size={20} />}>Playback</CardTitle>
         <CardDivider />
-        <div className="adv-row macro-field-row">
+        <div className="macro-grid">
+          <span className="macro-row-icon">
+            <GaugeIcon />
+          </span>
           <span className="macro-label">Speed</span>
-          <div className="adv-numbox-sm">
-            <NumInput
-              value={playback.speed}
-              onChange={(speed) => updatePlayback({ speed })}
-              min={SPEED_MIN}
-              max={SPEED_MAX}
-              allowDecimal
-            />
-            <span className="adv-unit">×</span>
-          </div>
-        </div>
-        <div className="adv-row macro-field-row">
-          <span className="macro-label">Repeat</span>
-          <div className="adv-seg-group">
-            <button
-              type="button"
-              className={`adv-seg-btn ${looping ? "" : "active"}`}
-              onClick={() => looping && updatePlayback({ repeat: 1 })}
-            >
-              Times
-            </button>
-            <button
-              type="button"
-              className={`adv-seg-btn ${looping ? "active" : ""}`}
-              onClick={() => updatePlayback({ repeat: 0 })}
-            >
-              Loop
-            </button>
-          </div>
-          {!looping && (
+          <div className="macro-inline">
             <div className="adv-numbox-sm">
               <NumInput
-                value={playback.repeat}
-                onChange={(repeat) =>
-                  updatePlayback({ repeat: Math.max(1, repeat) })
-                }
-                min={1}
-                max={REPEAT_MAX}
+                value={playback.speed}
+                onChange={(speed) => updatePlayback({ speed })}
+                min={SPEED_MIN}
+                max={SPEED_MAX}
+                allowDecimal
               />
               <span className="adv-unit">×</span>
             </div>
-          )}
-        </div>
-        <div className="adv-row macro-field-row">
-          <span className="macro-label">Pause between runs</span>
-          <div className="adv-numbox-sm">
-            <NumInput
-              value={playback.repeatGapMs}
-              onChange={(repeatGapMs) => updatePlayback({ repeatGapMs })}
-              min={0}
-              max={GAP_MAX_MS}
-            />
-            <span className="adv-unit">ms</span>
-          </div>
-        </div>
-        {(
-          [
-            ["Mouse on desktop", "desktopMove"],
-            ["Mouse in 3D games", "gameMove"],
-          ] as const
-        ).map(([label, field]) => (
-          <div className="adv-row macro-field-row" key={field}>
-            <span className="macro-label">{label}</span>
-            <div className="adv-seg-group">
-              {MOVE_MODE_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  className={`adv-seg-btn ${playback[field] === option.value ? "active" : ""}`}
-                  onClick={() => updatePlayback({ [field]: option.value })}
-                >
-                  {option.label}
-                </button>
-              ))}
+            <span className="macro-row-icon" title="Pause between runs">
+              <TimerIcon />
+            </span>
+            <span className="macro-label macro-label--inline">Pause</span>
+            <div className="adv-numbox-sm">
+              <NumInput
+                value={playback.repeatGapMs}
+                onChange={(repeatGapMs) => updatePlayback({ repeatGapMs })}
+                min={0}
+                max={GAP_MAX_MS}
+              />
+              <span className="adv-unit">ms</span>
             </div>
           </div>
-        ))}
-        <div className="adv-card-desc macro-move-desc">
-          {describeMoveModes(playback.desktopMove, playback.gameMove)}
+
+          <span className="macro-row-icon">
+            <RepeatIcon />
+          </span>
+          <span className="macro-label">Repeat</span>
+          <div className="macro-inline">
+            <SegToggle
+              value={looping ? "loop" : "times"}
+              options={REPEAT_OPTIONS}
+              onChange={(next) =>
+                updatePlayback({
+                  repeat: next === "loop" ? 0 : Math.max(1, playback.repeat),
+                })
+              }
+            />
+            {!looping && (
+              <div className="adv-numbox-sm">
+                <NumInput
+                  value={playback.repeat}
+                  onChange={(repeat) =>
+                    updatePlayback({ repeat: Math.max(1, repeat) })
+                  }
+                  min={1}
+                  max={REPEAT_MAX}
+                />
+                <span className="adv-unit">×</span>
+              </div>
+            )}
+          </div>
+
+          <span className="macro-row-icon">
+            <MonitorIcon />
+          </span>
+          <span className="macro-label">Desktop</span>
+          <SegToggle
+            value={playback.desktopMove}
+            options={DESKTOP_MOVE_OPTIONS}
+            onChange={(desktopMove) => updatePlayback({ desktopMove })}
+          />
+
+          <span className="macro-row-icon">
+            <GamepadIcon />
+          </span>
+          <span className="macro-label">3D games</span>
+          <SegToggle
+            value={playback.gameMove}
+            options={GAME_MOVE_OPTIONS}
+            onChange={(gameMove) => updatePlayback({ gameMove })}
+          />
         </div>
       </div>
 
       <div className="adv-sectioncontainer macro-card">
-        <CardTitle>Hotkeys</CardTitle>
+        <CardTitle icon={<KeyboardIcon size={20} />}>Hotkeys</CardTitle>
         <CardDivider />
-        <div className="adv-card-desc">
-          Each hotkey starts and stops, even in games.
-        </div>
         {(
           [
             ["Record", "recordHotkey", recordInputRef, recordConflicts],
@@ -344,7 +438,7 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
           ] as const
         ).map(([label, field, ref, conflicts]) => (
           <div className="adv-row macro-hotkey-row" key={field}>
-            <span className="macro-label">{label}</span>
+            <span className="macro-label macro-label--short">{label}</span>
             <div className="adv-textbox" style={{ flex: 1 }}>
               <HotkeyCaptureInput
                 ref={ref}
@@ -374,21 +468,25 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
       </div>
 
       <div className="adv-sectioncontainer macro-card">
-        <CardTitle>Anti-cheat protection</CardTitle>
+        <CardTitle
+          icon={<ShieldIcon size={20} />}
+          aside={
+            <button
+              type="button"
+              className="adv-secondary-btn"
+              onClick={handleOpenBlocklist}
+            >
+              Edit list
+            </button>
+          }
+        >
+          Anti-cheat protection
+        </CardTitle>
         <CardDivider />
-        <div className="adv-card-desc">
+        <div className="adv-card-desc macro-anticheat-desc">
           Macros stay off while a game with an anti-cheat (Valorant, Fortnite,
           Apex, CS2…) runs, since automated input can get you banned. A game
           missing from the list is not guaranteed safe.
-        </div>
-        <div className="adv-row">
-          <button
-            type="button"
-            className="adv-secondary-btn"
-            onClick={handleOpenBlocklist}
-          >
-            Edit blocked programs
-          </button>
         </div>
       </div>
     </div>

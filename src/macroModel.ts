@@ -2,7 +2,7 @@
 // src-tauri/src/macros; these mirror its serde payloads.
 
 export type MacroState = "idle" | "recording" | "playing";
-export type MoveMode = "auto" | "absolute" | "relative";
+export type MoveMode = "absolute" | "relative";
 
 export interface MacroStatus {
   state: MacroState;
@@ -18,7 +18,10 @@ export interface PlaybackOptions {
   /** 0 = loop until stopped. */
   repeat: number;
   repeatGapMs: number;
-  moveMode: MoveMode;
+  /** Desktop and 2D games (cursor visible). */
+  desktopMove: MoveMode;
+  /** 3D games that hold the mouse. */
+  gameMove: MoveMode;
 }
 
 export interface MacroSettings {
@@ -46,30 +49,35 @@ export const DEFAULT_MACRO_STATUS: MacroStatus = {
 export const DEFAULT_MACRO_SETTINGS: MacroSettings = {
   recordHotkey: "f9",
   playHotkey: "f10",
-  playback: { speed: 1, repeat: 1, repeatGapMs: 0, moveMode: "auto" },
+  playback: {
+    speed: 1,
+    repeat: 1,
+    repeatGapMs: 0,
+    desktopMove: "absolute",
+    gameMove: "relative",
+  },
 };
 
 export const MOVE_MODE_OPTIONS: readonly {
   value: MoveMode;
   label: string;
-  hint: string;
 }[] = [
-  {
-    value: "auto",
-    label: "Auto",
-    hint: "Absolute on the desktop, relative in games that take over the mouse.",
-  },
-  {
-    value: "absolute",
-    label: "Absolute",
-    hint: "Each run starts back where the recording started and uses the exact recorded positions, like TinyTask.",
-  },
-  {
-    value: "relative",
-    label: "Relative",
-    hint: "Each run replays the same moves from wherever the mouse is now. Also works in games that lock the cursor.",
-  },
+  { value: "absolute", label: "Absolute" },
+  { value: "relative", label: "Relative" },
 ];
+
+/** One line explaining the two chosen modes. */
+export function describeMoveModes(desktop: MoveMode, game: MoveMode): string {
+  const d =
+    desktop === "absolute"
+      ? "desktop: each run ends back where the recording started"
+      : "desktop: each run continues from the cursor";
+  const g =
+    game === "absolute"
+      ? "3D games: the camera turns back to where it started"
+      : "3D games: the camera continues from where it is";
+  return `On the ${d}. In ${g}.`;
+}
 
 export const MACRO_FILE_FILTERS = [
   { name: "Blur macro", extensions: ["blurmacro"] },
@@ -85,9 +93,8 @@ export function sanitizePlayback(p: PlaybackOptions): PlaybackOptions {
     speed: clampNumber(p.speed, SPEED_MIN, SPEED_MAX),
     repeat: Math.round(clampNumber(p.repeat, 0, REPEAT_MAX)),
     repeatGapMs: Math.round(clampNumber(p.repeatGapMs, 0, GAP_MAX_MS)),
-    moveMode: MOVE_MODE_OPTIONS.some((o) => o.value === p.moveMode)
-      ? p.moveMode
-      : "auto",
+    desktopMove: p.desktopMove === "relative" ? "relative" : "absolute",
+    gameMove: p.gameMove === "absolute" ? "absolute" : "relative",
   };
 }
 

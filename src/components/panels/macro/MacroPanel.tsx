@@ -15,6 +15,7 @@ import {
   SPEED_MAX,
   SPEED_MIN,
   defaultMacroFileName,
+  describeMoveModes,
   describeStatus,
   sanitizePlayback,
   type MacroSettings,
@@ -303,21 +304,30 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
             <span className="adv-unit">ms</span>
           </div>
         </div>
-        <div className="adv-row macro-field-row">
-          <span className="macro-label">Mouse movement</span>
-          <div className="adv-seg-group">
-            {MOVE_MODE_OPTIONS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                title={option.hint}
-                className={`adv-seg-btn ${playback.moveMode === option.value ? "active" : ""}`}
-                onClick={() => updatePlayback({ moveMode: option.value })}
-              >
-                {option.label}
-              </button>
-            ))}
+        {(
+          [
+            ["Mouse on desktop", "desktopMove"],
+            ["Mouse in 3D games", "gameMove"],
+          ] as const
+        ).map(([label, field]) => (
+          <div className="adv-row macro-field-row" key={field}>
+            <span className="macro-label">{label}</span>
+            <div className="adv-seg-group">
+              {MOVE_MODE_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={`adv-seg-btn ${playback[field] === option.value ? "active" : ""}`}
+                  onClick={() => updatePlayback({ [field]: option.value })}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
           </div>
+        ))}
+        <div className="adv-card-desc macro-move-desc">
+          {describeMoveModes(playback.desktopMove, playback.gameMove)}
         </div>
       </div>
 

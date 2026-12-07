@@ -20,13 +20,15 @@ describe("macroModel", () => {
       speed: 999,
       repeat: -3,
       repeatGapMs: Number.NaN,
-      moveMode: "nope" as never,
+      desktopMove: "nope" as never,
+      gameMove: "nope" as never,
     });
     expect(p).toEqual({
       speed: SPEED_MAX,
       repeat: 0,
       repeatGapMs: 0,
-      moveMode: "auto",
+      desktopMove: "absolute",
+      gameMove: "relative",
     });
   });
 

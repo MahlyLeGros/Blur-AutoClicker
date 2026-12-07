@@ -6,7 +6,8 @@ use super::native::{
     current_cursor_position, mouse_captured, send_event, virtual_desk, VirtualDesk,
 };
 use super::playback::{
-    plan_event, plan_run_start, scaled_offset, HeldInputs, Playable, PlaybackOptions,
+    plan_event, plan_run_start, returns_to_start_in_games, scaled_offset, undo_steps, HeldInputs,
+    Playable, PlaybackOptions,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -17,6 +18,10 @@ use std::time::{Duration, Instant};
 const CAPTURE_PROBE_INTERVAL: Duration = Duration::from_millis(50);
 /// Below this the player spins instead of sleeping, for accurate timing.
 const SPIN_THRESHOLD: Duration = Duration::from_millis(2);
+/// Largest raw step when turning a game camera back, and the pause between
+/// steps, so games do not drop one huge jump.
+const UNDO_STEP_COUNTS: i32 = 40;
+const UNDO_STEP_PAUSE: Duration = Duration::from_millis(1);
 /// Longest single sleep, so a stop request is seen quickly.
 const MAX_SLEEP: Duration = Duration::from_millis(20);
 
@@ -120,15 +125,14 @@ fn play_once(mac: &Macro, opts: &PlaybackOptions, stop: &AtomicBool, held: &mut 
 
     // Absolute: go back to where the recording started. Relative: keep the
     // cursor where the last run left it and shift the path from there.
-    let (move_to, offset) = plan_run_start(
-        opts.move_mode,
-        captured,
-        mac.path_origin(),
-        current_cursor_position(),
-    );
+    let (move_to, offset) =
+        plan_run_start(opts, captured, mac.path_origin(), current_cursor_position());
     if let Some((x, y)) = move_to {
         send_event(&MacroEventKind::MoveAbs { x, y }, desk);
     }
+
+    // Raw movement sent this run, to undo it in Absolute mode.
+    let mut raw_net: (i64, i64) = (0, 0);
 
     for ev in &mac.events {
         let due = start + scaled_offset(ev.t, opts.speed);
@@ -139,10 +143,14 @@ fn play_once(mac: &Macro, opts: &PlaybackOptions, stop: &AtomicBool, held: &mut 
             captured = mouse_captured(desk);
             probed_at = Instant::now();
         }
-        match plan_event(&ev.kind, opts.move_mode, captured, offset) {
+        match plan_event(&ev.kind, opts, captured, offset) {
             Playable::AsIs => {
                 if send_event(&ev.kind, desk) {
                     held.note(ev);
+                    if let MacroEventKind::MoveRel { dx, dy } = ev.kind {
+                        raw_net.0 += i64::from(dx);
+                        raw_net.1 += i64::from(dy);
+                    }
                 }
             }
             Playable::MoveTo { x, y } => {
@@ -153,7 +161,19 @@ fn play_once(mac: &Macro, opts: &PlaybackOptions, stop: &AtomicBool, held: &mut 
     }
     // Keep the recorded tail (time between the last event and the stop).
     let end = start + scaled_offset(mac.duration_us, opts.speed);
-    wait_until(end, stop);
+    if !wait_until(end, stop) {
+        return;
+    }
+    // Absolute in 3D games: turn the camera back to where the recording started.
+    if returns_to_start_in_games(opts) {
+        for (dx, dy) in undo_steps(raw_net, UNDO_STEP_COUNTS) {
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
+            send_event(&MacroEventKind::MoveRel { dx, dy }, desk);
+            std::thread::sleep(UNDO_STEP_PAUSE);
+        }
+    }
 }
 
 /// Waits until `due`. Returns false if a stop was requested.

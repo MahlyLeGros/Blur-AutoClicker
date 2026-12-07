@@ -81,7 +81,8 @@ mod tests {
                 speed: 2.0,
                 repeat: 0,
                 repeat_gap_ms: 500,
-                move_mode: MoveMode::Relative,
+                desktop_move: MoveMode::Relative,
+                game_move: MoveMode::Absolute,
             },
         };
         let json = serde_json::to_string(&s).unwrap();

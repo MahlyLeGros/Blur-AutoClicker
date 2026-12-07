@@ -1,8 +1,13 @@
 //! Replays a macro on its own thread with the recorded timing.
 
 use super::model::Macro;
-use super::native::{mouse_captured, send_event, virtual_desk, VirtualDesk};
-use super::playback::{scaled_offset, should_play, HeldInputs, PlaybackOptions};
+use super::model::MacroEventKind;
+use super::native::{
+    current_cursor_position, mouse_captured, send_event, virtual_desk, VirtualDesk,
+};
+use super::playback::{
+    plan_event, plan_run_start, scaled_offset, HeldInputs, Playable, PlaybackOptions,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -113,6 +118,18 @@ fn play_once(mac: &Macro, opts: &PlaybackOptions, stop: &AtomicBool, held: &mut 
     let mut captured = mouse_captured(desk);
     let mut probed_at = Instant::now();
 
+    // Absolute: go back to where the recording started. Relative: keep the
+    // cursor where the last run left it and shift the path from there.
+    let (move_to, offset) = plan_run_start(
+        opts.move_mode,
+        captured,
+        mac.path_origin(),
+        current_cursor_position(),
+    );
+    if let Some((x, y)) = move_to {
+        send_event(&MacroEventKind::MoveAbs { x, y }, desk);
+    }
+
     for ev in &mac.events {
         let due = start + scaled_offset(ev.t, opts.speed);
         if !wait_until(due, stop) {
@@ -122,8 +139,16 @@ fn play_once(mac: &Macro, opts: &PlaybackOptions, stop: &AtomicBool, held: &mut 
             captured = mouse_captured(desk);
             probed_at = Instant::now();
         }
-        if should_play(&ev.kind, opts.move_mode, captured) && send_event(&ev.kind, desk) {
-            held.note(ev);
+        match plan_event(&ev.kind, opts.move_mode, captured, offset) {
+            Playable::AsIs => {
+                if send_event(&ev.kind, desk) {
+                    held.note(ev);
+                }
+            }
+            Playable::MoveTo { x, y } => {
+                send_event(&MacroEventKind::MoveAbs { x, y }, desk);
+            }
+            Playable::Skip => {}
         }
     }
     // Keep the recorded tail (time between the last event and the stop).

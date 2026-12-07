@@ -76,6 +76,11 @@ pub struct Macro {
     /// Microseconds from the start to the moment recording stopped.
     pub duration_us: u64,
     pub events: Vec<MacroEvent>,
+    /// Cursor position (virtual-screen pixels) when recording started. Absolute
+    /// playback returns here at the start of every run; relative playback
+    /// shifts the whole path so it starts from wherever the cursor is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_pos: Option<[i32; 2]>,
 }
 
 impl Macro {
@@ -86,7 +91,24 @@ impl Macro {
             name: name.into(),
             duration_us,
             events,
+            start_pos: None,
         }
+    }
+
+    pub fn with_start_pos(mut self, pos: Option<(i32, i32)>) -> Self {
+        self.start_pos = pos.map(|(x, y)| [x, y]);
+        self
+    }
+
+    /// Where the recorded path starts: the saved start position, or the first
+    /// recorded cursor position for older files.
+    pub fn path_origin(&self) -> Option<(i32, i32)> {
+        self.start_pos.map(|[x, y]| (x, y)).or_else(|| {
+            self.events.iter().find_map(|e| match e.kind {
+                MacroEventKind::MoveAbs { x, y } => Some((x, y)),
+                _ => None,
+            })
+        })
     }
 
     pub fn to_json(&self) -> Result<String, String> {
@@ -334,6 +356,18 @@ mod tests {
         assert!(Macro::from_json(unsorted).is_err());
         let future = r#"{"type":"blur-autoclicker-macro","version":99,"durationUs":0,"events":[]}"#;
         assert!(Macro::from_json(future).is_err());
+    }
+
+    #[test]
+    fn start_position_round_trips_and_is_optional() {
+        let m = Macro::new("t", 0, vec![]).with_start_pos(Some((-5, 7)));
+        let back = Macro::from_json(&m.to_json().unwrap()).unwrap();
+        assert_eq!(back.path_origin(), Some((-5, 7)));
+        let old = r#"{"type":"blur-autoclicker-macro","version":1,"durationUs":5,
+            "events":[{"t":1,"k":"moveAbs","x":3,"y":4}]}"#;
+        let old = Macro::from_json(old).unwrap();
+        assert_eq!(old.start_pos, None);
+        assert_eq!(old.path_origin(), Some((3, 4)));
     }
 
     #[test]

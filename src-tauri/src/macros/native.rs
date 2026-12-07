@@ -3,7 +3,7 @@
 use super::model::{MacroEventKind, MouseButton};
 use super::playback::normalize_to_virtual_desk;
 use crate::engine::AUTOCLICKER_EXTRA_INFO;
-use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, POINT, RECT};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -16,8 +16,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClipCursor, GetCursorInfo, GetSystemMetrics, CURSORINFO, CURSOR_SHOWING, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    GetClipCursor, GetCursorInfo, GetCursorPos, GetSystemMetrics, CURSORINFO, CURSOR_SHOWING,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
 const XBUTTON1_DATA: u32 = 0x0001;
@@ -72,6 +72,11 @@ pub fn virtual_desk() -> Option<VirtualDesk> {
         }
     };
     (d.width > 0 && d.height > 0).then_some(d)
+}
+
+pub fn current_cursor_position() -> Option<(i32, i32)> {
+    let mut pt = POINT { x: 0, y: 0 };
+    (unsafe { GetCursorPos(&mut pt) } != 0).then_some((pt.x, pt.y))
 }
 
 /// True when a game has taken the mouse: the cursor is hidden, or clipped to

@@ -57,17 +57,17 @@ export const MOVE_MODE_OPTIONS: readonly {
   {
     value: "auto",
     label: "Auto",
-    hint: "Cursor positions on the desktop, raw movement when a game holds the mouse.",
+    hint: "Absolute on the desktop, relative in games that take over the mouse.",
   },
   {
     value: "absolute",
     label: "Absolute",
-    hint: "Always move the cursor to the recorded positions, like TinyTask.",
+    hint: "Each run starts back where the recording started and uses the exact recorded positions, like TinyTask.",
   },
   {
     value: "relative",
     label: "Relative",
-    hint: "Always replay raw mouse movement, for games that lock the cursor.",
+    hint: "Each run replays the same moves from wherever the mouse is now. Also works in games that lock the cursor.",
   },
 ];
 

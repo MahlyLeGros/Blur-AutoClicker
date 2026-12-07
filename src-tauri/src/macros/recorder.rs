@@ -37,6 +37,7 @@ const MOUSE_MOVE_ABSOLUTE_FLAG: u16 = 0x01;
 
 struct Session {
     start: Instant,
+    start_pos: Option<(i32, i32)>,
     buffer: RecordingBuffer,
 }
 
@@ -159,6 +160,7 @@ pub fn start() -> Result<RecorderHandle, String> {
     }
     *SESSION.lock().unwrap_or_else(poisoned_inner) = Some(Session {
         start: Instant::now(),
+        start_pos: super::native::current_cursor_position(),
         buffer: RecordingBuffer::new(),
     });
 
@@ -310,7 +312,10 @@ impl RecorderHandle {
                 if buffer.is_empty() {
                     log::info!("[Macro] Recording stopped with no input");
                 }
-                (buffer.finish(name, duration), truncated)
+                (
+                    buffer.finish(name, duration).with_start_pos(s.start_pos),
+                    truncated,
+                )
             }
             None => (Macro::new(name, 0, Vec::new()), false),
         }

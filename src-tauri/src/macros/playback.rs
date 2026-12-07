@@ -81,21 +81,67 @@ pub fn scaled_offset(t_us: u64, speed: f64) -> Duration {
     Duration::from_secs_f64(t_us as f64 / 1_000_000.0 / speed)
 }
 
-/// Whether a movement event should be sent, given the mode and whether a game
-/// currently holds the mouse. Non-movement events always play.
-pub fn should_play(kind: &MacroEventKind, mode: MoveMode, mouse_captured: bool) -> bool {
-    match kind {
-        MacroEventKind::MoveAbs { .. } => match mode {
-            MoveMode::Auto => !mouse_captured,
-            MoveMode::Absolute => true,
-            MoveMode::Relative => false,
+/// What to send for one recorded event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Playable {
+    /// Send the event as recorded.
+    AsIs,
+    /// Move the cursor to this virtual-screen position instead.
+    MoveTo { x: i32, y: i32 },
+    /// Do not send it.
+    Skip,
+}
+
+/// Decides how a recorded event plays.
+///
+/// - Absolute: cursor positions exactly as recorded.
+/// - Relative: the same path, shifted by `offset` so it starts from where the
+///   cursor was when the run began; raw movement while a game holds the mouse.
+/// - Auto: exact positions on the desktop, raw movement in games.
+///
+/// Non-movement events always play.
+pub fn plan_event(
+    kind: &MacroEventKind,
+    mode: MoveMode,
+    mouse_captured: bool,
+    offset: (i32, i32),
+) -> Playable {
+    match *kind {
+        MacroEventKind::MoveAbs { x, y } => match mode {
+            MoveMode::Absolute => Playable::AsIs,
+            MoveMode::Auto if !mouse_captured => Playable::AsIs,
+            MoveMode::Relative if !mouse_captured => Playable::MoveTo {
+                x: x.saturating_add(offset.0),
+                y: y.saturating_add(offset.1),
+            },
+            _ => Playable::Skip,
         },
         MacroEventKind::MoveRel { .. } => match mode {
-            MoveMode::Auto => mouse_captured,
-            MoveMode::Absolute => false,
-            MoveMode::Relative => true,
+            MoveMode::Absolute => Playable::Skip,
+            _ if mouse_captured => Playable::AsIs,
+            _ => Playable::Skip,
         },
-        _ => true,
+        _ => Playable::AsIs,
+    }
+}
+
+/// What to do as a run starts, given where the recorded path starts and where
+/// the cursor is now. Returns where to move the cursor first (absolute modes go
+/// back to the recording's start point) and the offset for relative playback.
+pub fn plan_run_start(
+    mode: MoveMode,
+    mouse_captured: bool,
+    origin: Option<(i32, i32)>,
+    cursor: Option<(i32, i32)>,
+) -> (Option<(i32, i32)>, (i32, i32)) {
+    match mode {
+        MoveMode::Absolute => (origin, (0, 0)),
+        MoveMode::Auto if !mouse_captured => (origin, (0, 0)),
+        MoveMode::Auto => (None, (0, 0)),
+        MoveMode::Relative => match (origin, cursor) {
+            (Some((ox, oy)), Some((cx, cy))) => (None, (cx - ox, cy - oy)),
+            _ => (None, (0, 0)),
+        },
     }
 }
 
@@ -201,21 +247,58 @@ mod tests {
     }
 
     #[test]
-    fn auto_mode_picks_movement_by_capture_state() {
-        let abs = MacroEventKind::MoveAbs { x: 0, y: 0 };
+    fn event_planning_per_mode() {
+        use Playable::*;
+        let abs = MacroEventKind::MoveAbs { x: 10, y: 20 };
         let rel = MacroEventKind::MoveRel { dx: 1, dy: 0 };
-        assert!(should_play(&abs, MoveMode::Auto, false));
-        assert!(!should_play(&rel, MoveMode::Auto, false));
-        assert!(!should_play(&abs, MoveMode::Auto, true));
-        assert!(should_play(&rel, MoveMode::Auto, true));
-        assert!(should_play(&abs, MoveMode::Absolute, true));
-        assert!(!should_play(&rel, MoveMode::Absolute, true));
-        assert!(should_play(&rel, MoveMode::Relative, false));
+        let off = (100, -5);
+        // Auto: positions on the desktop, raw movement in games.
+        assert_eq!(plan_event(&abs, MoveMode::Auto, false, off), AsIs);
+        assert_eq!(plan_event(&rel, MoveMode::Auto, false, off), Skip);
+        assert_eq!(plan_event(&abs, MoveMode::Auto, true, off), Skip);
+        assert_eq!(plan_event(&rel, MoveMode::Auto, true, off), AsIs);
+        // Absolute: always the recorded positions.
+        assert_eq!(plan_event(&abs, MoveMode::Absolute, true, off), AsIs);
+        assert_eq!(plan_event(&rel, MoveMode::Absolute, true, off), Skip);
+        // Relative: the path shifted on the desktop, raw movement in games.
+        assert_eq!(
+            plan_event(&abs, MoveMode::Relative, false, off),
+            MoveTo { x: 110, y: 15 }
+        );
+        assert_eq!(plan_event(&rel, MoveMode::Relative, false, off), Skip);
+        assert_eq!(plan_event(&abs, MoveMode::Relative, true, off), Skip);
+        assert_eq!(plan_event(&rel, MoveMode::Relative, true, off), AsIs);
         let click = MacroEventKind::Button {
             b: MouseButton::Left,
             down: true,
         };
-        assert!(should_play(&click, MoveMode::Relative, false));
+        assert_eq!(plan_event(&click, MoveMode::Relative, false, off), AsIs);
+    }
+
+    #[test]
+    fn absolute_runs_return_to_start_and_relative_runs_continue() {
+        let origin = Some((500, 300));
+        let cursor = Some((800, 350));
+        assert_eq!(
+            plan_run_start(MoveMode::Absolute, false, origin, cursor),
+            (origin, (0, 0))
+        );
+        assert_eq!(
+            plan_run_start(MoveMode::Auto, false, origin, cursor),
+            (origin, (0, 0))
+        );
+        assert_eq!(
+            plan_run_start(MoveMode::Auto, true, origin, cursor),
+            (None, (0, 0))
+        );
+        assert_eq!(
+            plan_run_start(MoveMode::Relative, false, origin, cursor),
+            (None, (300, 50))
+        );
+        assert_eq!(
+            plan_run_start(MoveMode::Relative, false, None, cursor),
+            (None, (0, 0))
+        );
     }
 
     #[test]

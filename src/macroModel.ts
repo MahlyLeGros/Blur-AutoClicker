@@ -11,6 +11,18 @@ export interface MacroStatus {
   durationMs: number;
   run: number;
   message: string | null;
+  /** Library id of the loaded macro, when it is in the library. */
+  currentId: string | null;
+  /** Changes whenever the library changes. */
+  libraryRev: number;
+}
+
+export interface LibraryEntry {
+  id: string;
+  name: string;
+  eventCount: number;
+  durationMs: number;
+  modifiedMs: number;
 }
 
 export interface PlaybackOptions {
@@ -44,6 +56,8 @@ export const DEFAULT_MACRO_STATUS: MacroStatus = {
   durationMs: 0,
   run: 0,
   message: null,
+  currentId: null,
+  libraryRev: 0,
 };
 
 export const DEFAULT_MACRO_SETTINGS: MacroSettings = {
@@ -98,6 +112,11 @@ export function describeStatus(status: MacroStatus, repeat: number): string {
       if (!status.hasMacro) return "No macro yet. Record one or load a file.";
       return `Ready: ${status.eventCount.toLocaleString()} events, ${formatDuration(status.durationMs)}`;
   }
+}
+
+/** "1,315 events · 2.0 s" */
+export function describeEntry(entry: LibraryEntry): string {
+  return `${entry.eventCount.toLocaleString()} events · ${formatDuration(entry.durationMs)}`;
 }
 
 export function defaultMacroFileName(date = new Date()): string {

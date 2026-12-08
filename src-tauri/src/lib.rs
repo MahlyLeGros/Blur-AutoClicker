@@ -907,6 +907,10 @@ If you extracted the app to a folder you cannot write to (such as Program Files)
             macros::macro_open_blocklist,
             macros::macro_get_settings,
             macros::macro_set_settings,
+            macros::macro_list_library,
+            macros::macro_select,
+            macros::macro_rename,
+            macros::macro_delete,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

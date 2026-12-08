@@ -22,6 +22,7 @@ import {
   defaultMacroFileName,
   describeStatus,
   sanitizePlayback,
+  type LibraryEntry,
   type MacroSettings,
   type MacroStatus,
   type PlaybackOptions,
@@ -48,6 +49,7 @@ import {
   StopIcon,
   TimerIcon,
 } from "./MacroIcons";
+import MacroLibrary from "./MacroLibrary";
 import "./MacroPanel.css";
 
 const REPEAT_OPTIONS = [
@@ -143,6 +145,7 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
     DEFAULT_MACRO_SETTINGS,
   );
   const [error, setError] = useState<string | null>(null);
+  const [library, setLibrary] = useState<LibraryEntry[]>([]);
   const recordInputRef = useRef<HotkeyCaptureInputHandle>(null);
   const playInputRef = useRef<HotkeyCaptureInputHandle>(null);
   const settingsRef = useRef(settings);
@@ -150,6 +153,17 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  // Reload the saved macros whenever the library changes.
+  useEffect(() => {
+    let disposed = false;
+    invoke<LibraryEntry[]>("macro_list_library")
+      .then((entries) => !disposed && setLibrary(entries))
+      .catch(() => {});
+    return () => {
+      disposed = true;
+    };
+  }, [status.libraryRev]);
 
   useEffect(() => {
     let disposed = false;
@@ -250,6 +264,27 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
     applyStatus(await run<MacroStatus>("macro_load_file", { path }));
   }, [applyStatus, run]);
 
+  const handleSelect = useCallback(
+    async (id: string) => {
+      applyStatus(await run<MacroStatus>("macro_select", { id }));
+    },
+    [applyStatus, run],
+  );
+
+  const handleRename = useCallback(
+    async (id: string, name: string) => {
+      applyStatus(await run<MacroStatus>("macro_rename", { id, name }));
+    },
+    [applyStatus, run],
+  );
+
+  const handleDelete = useCallback(
+    async (id: string) => {
+      applyStatus(await run<MacroStatus>("macro_delete", { id }));
+    },
+    [applyStatus, run],
+  );
+
   const handleOpenBlocklist = useCallback(async () => {
     await run<string>("macro_open_blocklist");
   }, [run]);
@@ -277,10 +312,8 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
       ? ["Record macro"]
       : []),
   ];
-  const message =
-    error ??
-    status.message ??
-    `Press ${settings.recordHotkey.toUpperCase()} to record and ${settings.playHotkey.toUpperCase()} to play, from anywhere.`;
+  const message = error ?? status.message;
+  const emptyHint = `Press ${settings.recordHotkey.toUpperCase()} to record a macro. Every recording is saved here; click one to load it.`;
 
   return (
     <div className="adv-panel adv-panel-text adv-panel--grid macro-panel">
@@ -289,16 +322,24 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
         <CardDivider />
         <div className="macro-status" data-state={status.state}>
           <span className="macro-status-dot" aria-hidden="true" />
-          <span>{describeStatus(status, playback.repeat)}</span>
+          <span className="macro-status-text">
+            {describeStatus(status, playback.repeat)}
+          </span>
         </div>
-        <div
-          className="macro-message"
-          data-hint={!error && !status.message}
-          role="status"
-          title={message}
-        >
-          {message}
-        </div>
+        {message && (
+          <div className="macro-note" role="status" title={message}>
+            {message}
+          </div>
+        )}
+        <MacroLibrary
+          entries={library}
+          currentId={status.currentId}
+          disabled={busy}
+          emptyHint={emptyHint}
+          onSelect={handleSelect}
+          onRename={handleRename}
+          onDelete={handleDelete}
+        />
         <div className="macro-actions">
           <button
             type="button"

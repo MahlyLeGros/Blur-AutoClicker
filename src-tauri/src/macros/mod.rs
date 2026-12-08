@@ -4,10 +4,12 @@
 //! - `playback`: playback options and rules (pure, tested)
 //! - `guard`: anti-cheat blocklist (pure, tested)
 //! - `settings`: hotkeys and playback preferences (pure, tested)
+//! - `library`: saved recordings listed in the Macro tab (pure parts, tested)
 //! - `recorder` / `player` / `native`: the Windows side
 //! - this file: the controller the Tauri commands talk to
 
 pub mod guard;
+pub mod library;
 pub mod model;
 mod native;
 pub mod playback;
@@ -18,13 +20,14 @@ pub mod settings;
 use crate::error::{poisoned_inner, AppError, AppResult};
 use crate::hotkeys::{is_binding_pressed_for_feature, parse_hotkey_binding, HotkeyBinding};
 use crate::ClickerState;
+use library::LibraryEntry;
 use model::Macro;
 use playback::PlaybackOptions;
 use player::{PlayOutcome, PlayerHandle};
 use recorder::RecorderHandle;
 use serde::Serialize;
 use settings::MacroSettings;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -52,6 +55,10 @@ pub struct MacroStatus {
     pub duration_ms: u64,
     pub run: u32,
     pub message: Option<String>,
+    /// Library id of the loaded macro, if it is in the library.
+    pub current_id: Option<String>,
+    /// Bumped whenever the library changes, so the tab knows to reload it.
+    pub library_rev: u64,
 }
 
 #[derive(Default)]
@@ -59,6 +66,10 @@ struct Controller {
     recorder: Option<RecorderHandle>,
     player: Option<PlayerHandle>,
     current: Option<Arc<Macro>>,
+    current_id: Option<String>,
+    /// A finished recording not yet written to the library.
+    unsaved_recording: bool,
+    library_rev: u64,
     run: u32,
     message: Option<String>,
 }
@@ -94,6 +105,8 @@ fn status_of(c: &Controller) -> MacroStatus {
         duration_ms,
         run: c.run,
         message: c.message.clone(),
+        current_id: c.current_id.clone(),
+        library_rev: c.library_rev,
     }
 }
 
@@ -294,13 +307,47 @@ fn finish_recording(c: &mut Controller, message: Option<String>, strip_vks: &[u1
     );
     c.message = message
         .or_else(|| truncated.then(|| "Recording was too long and was cut short".to_string()));
+    c.unsaved_recording = !mac.is_empty();
     c.current = Some(Arc::new(mac));
+    c.current_id = None;
     true
+}
+
+/// Writes a just-finished recording to the library under the next
+/// "Macro N" name. Called after `finish_recording`, outside the lock.
+fn save_new_recording(app: &AppHandle) {
+    let pending = with_ctrl(|c| {
+        if !std::mem::take(&mut c.unsaved_recording) {
+            return None;
+        }
+        c.current.clone()
+    });
+    let Some(mac) = pending else {
+        return;
+    };
+    match add_to_library(app, &mac, None) {
+        Ok(entry) => with_ctrl(|c| {
+            // Only claim the id if nothing else was loaded meanwhile.
+            if c.current.as_ref().is_some_and(|m| Arc::ptr_eq(m, &mac)) {
+                c.current = Some(Arc::new(Macro {
+                    name: entry.name.clone(),
+                    ..(*mac).clone()
+                }));
+                c.current_id = Some(entry.id);
+            }
+            c.library_rev += 1;
+        }),
+        Err(e) => {
+            log::warn!("[Macro] Could not save the recording to the library: {e}");
+            with_ctrl(|c| c.message = Some(format!("Recording not saved: {e}")));
+        }
+    }
 }
 
 pub fn stop_recording(app: &AppHandle) -> AppResult<MacroStatus> {
     let vks = record_hotkey_vks(app);
     with_ctrl(|c| finish_recording(c, None, &vks));
+    save_new_recording(app);
     emit(app);
     Ok(current_status())
 }
@@ -360,6 +407,7 @@ fn outcome_message(outcome: &PlayOutcome) -> String {
 pub fn stop_all(app: &AppHandle, reason: &str) {
     let vks = record_hotkey_vks(app);
     with_ctrl(|c| finish_recording(c, None, &vks));
+    save_new_recording(app);
     let _ = stop_playback(app, reason);
 }
 
@@ -400,6 +448,7 @@ fn spawn_watcher(app: AppHandle, list: HashSet<String>) {
                 if recording {
                     let vks = record_hotkey_vks(&app);
                     with_ctrl(|c| finish_recording(c, Some(msg), &vks));
+                    save_new_recording(&app);
                     emit(&app);
                 } else {
                     let _ = stop_playback(&app, &msg);
@@ -520,17 +569,196 @@ pub fn load_from_file(app: &AppHandle, path: &str) -> AppResult<MacroStatus> {
             mac.name = stem.to_string_lossy().into_owned();
         }
     }
-    with_ctrl(|c| -> AppResult<()> {
-        if c.recorder.is_some() || c.player.is_some() {
-            return Err(AppError::State(
-                "Stop the macro before loading another".into(),
-            ));
-        }
+    ensure_idle()?;
+    // Opening a file also adds it to the library, so it shows in the list.
+    let entry = add_to_library(app, &mac, Some(&mac.name))?;
+    with_ctrl(|c| {
+        mac.name = entry.name.clone();
         c.current = Some(Arc::new(mac));
+        c.current_id = Some(entry.id);
+        c.library_rev += 1;
         c.message = None;
         c.run = 0;
+    });
+    emit(app);
+    Ok(current_status())
+}
+
+fn ensure_idle() -> AppResult<()> {
+    with_ctrl(|c| {
+        if c.recorder.is_some() || c.player.is_some() {
+            Err(AppError::State("Stop the macro first".into()))
+        } else {
+            Ok(())
+        }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Library: one .blurmacro file per macro in <data>/macros, named by id.
+
+fn library_dir(app: &AppHandle) -> AppResult<PathBuf> {
+    data_file(app, library::LIBRARY_DIR)
+}
+
+fn library_path(app: &AppHandle, id: &str) -> AppResult<PathBuf> {
+    if !library::is_valid_id(id) {
+        return Err(AppError::InvalidSetting("Unknown macro".into()));
+    }
+    Ok(library_dir(app)?.join(format!("{id}.{}", library::FILE_EXT)))
+}
+
+fn epoch_ms(t: std::time::SystemTime) -> u64 {
+    t.duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+type LibraryCache = HashMap<String, (std::time::SystemTime, LibraryEntry)>;
+
+/// Parsed entries keyed by id, reused while the file's mtime is unchanged
+/// (macro files can be large).
+static LIBRARY_CACHE: Mutex<Option<LibraryCache>> = Mutex::new(None);
+
+fn entry_for(id: &str, mac: &Macro, modified: std::time::SystemTime) -> LibraryEntry {
+    LibraryEntry {
+        id: id.to_string(),
+        name: mac.name.clone(),
+        event_count: mac.events.len(),
+        duration_ms: mac.duration_us / 1000,
+        modified_ms: epoch_ms(modified),
+    }
+}
+
+pub fn list_library(app: &AppHandle) -> AppResult<Vec<LibraryEntry>> {
+    let dir = library_dir(app)?;
+    let Ok(read) = std::fs::read_dir(&dir) else {
+        return Ok(Vec::new());
+    };
+    let mut cache = LIBRARY_CACHE.lock().unwrap_or_else(poisoned_inner);
+    let cache = cache.get_or_insert_with(HashMap::new);
+    let mut entries = Vec::new();
+    for item in read.flatten() {
+        let path = item.path();
+        if path.extension().and_then(|e| e.to_str()) != Some(library::FILE_EXT) {
+            continue;
+        }
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !library::is_valid_id(id) {
+            continue;
+        }
+        let Ok(modified) = item.metadata().and_then(|m| m.modified()) else {
+            continue;
+        };
+        if let Some((seen, entry)) = cache.get(id) {
+            if *seen == modified {
+                entries.push(entry.clone());
+                continue;
+            }
+        }
+        let Ok(body) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(mac) = Macro::from_json(&body) else {
+            log::warn!(
+                "[Macro] Skipping unreadable library file {}",
+                path.display()
+            );
+            continue;
+        };
+        let entry = entry_for(id, &mac, modified);
+        cache.insert(id.to_string(), (modified, entry.clone()));
+        entries.push(entry);
+    }
+    library::sort_entries(&mut entries);
+    Ok(entries)
+}
+
+/// Writes `mac` as a new library file. `name` is kept if given (and not
+/// empty), otherwise the next "Macro N" is used.
+fn add_to_library(app: &AppHandle, mac: &Macro, name: Option<&str>) -> AppResult<LibraryEntry> {
+    let existing = list_library(app)?;
+    let name = name
+        .and_then(library::clean_name)
+        .unwrap_or_else(|| library::next_default_name(existing.iter().map(|e| e.name.as_str())));
+    let id = library::new_id(
+        epoch_ms(std::time::SystemTime::now()),
+        existing.iter().map(|e| e.id.as_str()),
+    );
+    let dir = library_dir(app)?;
+    std::fs::create_dir_all(&dir)?;
+    let mac = Macro {
+        name,
+        ..mac.clone()
+    };
+    let path = library_path(app, &id)?;
+    std::fs::write(&path, mac.to_json().map_err(AppError::InvalidSetting)?)?;
+    let modified = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .unwrap_or_else(|_| std::time::SystemTime::now());
+    Ok(entry_for(&id, &mac, modified))
+}
+
+fn read_library_macro(app: &AppHandle, id: &str) -> AppResult<Macro> {
+    let body = std::fs::read_to_string(library_path(app, id)?)?;
+    Macro::from_json(&body).map_err(AppError::InvalidSetting)
+}
+
+pub fn select_from_library(app: &AppHandle, id: &str) -> AppResult<MacroStatus> {
+    ensure_idle()?;
+    let mac = read_library_macro(app, id)?;
+    with_ctrl(|c| {
+        c.current = Some(Arc::new(mac));
+        c.current_id = Some(id.to_string());
+        c.message = None;
+        c.run = 0;
+    });
+    emit(app);
+    Ok(current_status())
+}
+
+pub fn rename_in_library(app: &AppHandle, id: &str, name: &str) -> AppResult<MacroStatus> {
+    let name = library::clean_name(name)
+        .ok_or_else(|| AppError::InvalidSetting("The name cannot be empty".into()))?;
+    let mut mac = read_library_macro(app, id)?;
+    mac.name = name;
+    std::fs::write(
+        library_path(app, id)?,
+        mac.to_json().map_err(AppError::InvalidSetting)?,
+    )?;
+    with_ctrl(|c| {
+        if c.current_id.as_deref() == Some(id) {
+            if let Some(cur) = c.current.as_ref() {
+                c.current = Some(Arc::new(Macro {
+                    name: mac.name.clone(),
+                    ..(**cur).clone()
+                }));
+            }
+        }
+        c.library_rev += 1;
+    });
+    emit(app);
+    Ok(current_status())
+}
+
+pub fn delete_from_library(app: &AppHandle, id: &str) -> AppResult<MacroStatus> {
+    let path = library_path(app, id)?;
+    with_ctrl(|c| -> AppResult<()> {
+        if c.current_id.as_deref() == Some(id) && c.player.is_some() {
+            return Err(AppError::State("Stop the macro before deleting it".into()));
+        }
         Ok(())
     })?;
+    std::fs::remove_file(&path)?;
+    with_ctrl(|c| {
+        // The macro stays loaded and playable; it is just no longer saved.
+        if c.current_id.as_deref() == Some(id) {
+            c.current_id = None;
+        }
+        c.library_rev += 1;
+    });
     emit(app);
     Ok(current_status())
 }
@@ -573,6 +801,26 @@ pub fn macro_save_file(path: String) -> AppResult<()> {
 #[tauri::command]
 pub fn macro_load_file(app: AppHandle, path: String) -> AppResult<MacroStatus> {
     load_from_file(&app, &path)
+}
+
+#[tauri::command]
+pub fn macro_list_library(app: AppHandle) -> AppResult<Vec<LibraryEntry>> {
+    list_library(&app)
+}
+
+#[tauri::command]
+pub fn macro_select(app: AppHandle, id: String) -> AppResult<MacroStatus> {
+    select_from_library(&app, &id)
+}
+
+#[tauri::command]
+pub fn macro_rename(app: AppHandle, id: String, name: String) -> AppResult<MacroStatus> {
+    rename_in_library(&app, &id, &name)
+}
+
+#[tauri::command]
+pub fn macro_delete(app: AppHandle, id: String) -> AppResult<MacroStatus> {
+    delete_from_library(&app, &id)
 }
 
 #[tauri::command]

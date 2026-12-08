@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_MACRO_STATUS,
   defaultMacroFileName,
+  describeEntry,
   describeStatus,
   formatDuration,
   sanitizePlayback,
@@ -51,6 +52,18 @@ describe("macroModel", () => {
     expect(
       describeStatus({ ...DEFAULT_MACRO_STATUS, state: "playing", run: 2 }, 5),
     ).toBe("Playing (run 2 of 5)");
+  });
+
+  it("describes a library entry", () => {
+    expect(
+      describeEntry({
+        id: "macro-1",
+        name: "Macro 1",
+        eventCount: 1315,
+        durationMs: 2000,
+        modifiedMs: 0,
+      }),
+    ).toBe(`${(1315).toLocaleString()} events · 2.0 s`);
   });
 
   it("builds a dated file name", () => {

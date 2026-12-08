@@ -81,25 +81,165 @@
   }
 }
 
-/* Fills the space next to the taller Playback card; at least two lines tall
-   so the card does not jump when a message appears. */
-.macro-message {
+.macro-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* One line for errors and notices, above the list. */
+.macro-note {
   font-family: var(--font-family-base);
   font-size: 0.75rem;
-  line-height: 1.35;
   color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: -0.25rem 0 0.375rem;
+}
+
+/* The list fills the space the Playback card leaves; the shell keeps a long
+   list from growing the card, and the list scrolls only when it must. */
+.macro-library-shell {
+  position: relative;
+  flex: 1;
+  min-height: 3.5rem;
+}
+
+.macro-library {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  padding: 0.3125rem 0.5rem;
-  flex: 1;
-  min-height: calc(2 * 1.35em + 0.625rem + 2px);
   box-sizing: border-box;
-  overflow: hidden;
 }
 
-.macro-message[data-hint="true"] {
+.macro-library::-webkit-scrollbar {
+  width: 0.375rem;
+  background: var(--bg-elevated);
+  border-radius: var(--radius-md);
+}
+
+.macro-library::-webkit-scrollbar-thumb {
+  background: var(--text-dim);
+  border-radius: var(--radius-sm);
+}
+
+.macro-library::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-hover, #777777);
+}
+
+.macro-library--empty {
+  display: block;
+  padding: 0.3125rem 0.5rem;
+  font-family: var(--font-family-base);
+  font-size: 0.75rem;
+  line-height: 1.35;
   color: var(--text-dim);
+}
+
+.macro-library-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: none;
+  min-height: 1.75rem;
+  padding: 0 0.25rem 0 0.5rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-family-base);
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.macro-library-item:hover {
+  background: var(--bg-surface);
+}
+
+.macro-library-item:focus-visible {
+  outline: none;
+  border-color: var(--accent-ring);
+}
+
+.macro-library-item.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
+  cursor: default;
+}
+
+.macro-library-item[aria-disabled="true"] {
+  cursor: default;
+}
+
+.macro-library-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.8125rem;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.macro-library-input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-family-base);
+  font-size: 0.8125rem;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--accent-ring);
+  border-radius: var(--radius-sm);
+  padding: 0.125rem 0.25rem;
+  outline: none;
+}
+
+.macro-library-meta {
+  flex: none;
+  font-size: 0.6875rem;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.macro-library-delete {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  color: var(--text-dim);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.macro-library-item:hover .macro-library-delete,
+.macro-library-item.active .macro-library-delete,
+.macro-library-delete:focus-visible {
+  opacity: 1;
+}
+
+.macro-library-delete:hover:not(:disabled) {
+  color: hsl(0 80% 62%);
+}
+
+.macro-library-delete:disabled {
+  cursor: default;
+  opacity: 0.3;
 }
 
 .macro-actions {

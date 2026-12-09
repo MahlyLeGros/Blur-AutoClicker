@@ -503,6 +503,8 @@ pub fn start_hotkey_poller(app: AppHandle) {
                 None;
             let mut record_was = false;
             let mut play_was = false;
+            type InjectedKey = (Option<*const Macro>, Vec<String>);
+            let mut injected_cache: Option<(InjectedKey, bool)> = None;
             loop {
                 std::thread::sleep(HOTKEY_POLL_INTERVAL);
                 let clicker = app.state::<ClickerState>();
@@ -529,13 +531,31 @@ pub fn start_hotkey_poller(app: AppHandle) {
                     continue;
                 };
 
-                // While a macro plays, only physical key presses count.
-                let allow_polled = current_status().state != MacroState::Playing;
-                let pressed = |b: &Option<HotkeyBinding>| {
-                    b.as_ref()
-                        .is_some_and(|b| is_binding_pressed_for_feature(b, strict, allow_polled))
+                // While a macro plays, a key it replays only counts from
+                // physical input (the hooks). Keys it never replays can be
+                // read from the key state too, so the play key still stops
+                // playback if the hooks miss it (Windows drops hooks that
+                // answer too slowly under heavy injected input).
+                let playing = current_status().state == MacroState::Playing;
+                let mut allow_polled = |b: &HotkeyBinding| {
+                    if !playing {
+                        return true;
+                    }
+                    let mac = with_ctrl(|c| c.current.clone());
+                    let key = (mac.as_ref().map(Arc::as_ptr), b.key_tokens.clone());
+                    if injected_cache.as_ref().map(|(k, _)| k) != Some(&key) {
+                        let injects = mac.as_ref().is_some_and(|m| m.presses_any(&hotkey_vks(b)));
+                        injected_cache = Some((key, injects));
+                    }
+                    !injected_cache.as_ref().is_some_and(|(_, injects)| *injects)
                 };
-                let record_now = !capture && pressed(record_b);
+                let mut pressed = |b: &Option<HotkeyBinding>| {
+                    b.as_ref().is_some_and(|b| {
+                        let polled = allow_polled(b);
+                        is_binding_pressed_for_feature(b, strict, polled)
+                    })
+                };
+                let record_now = !capture && !playing && pressed(record_b);
                 let play_now = !capture && pressed(play_b);
 
                 if record_now && !record_was {

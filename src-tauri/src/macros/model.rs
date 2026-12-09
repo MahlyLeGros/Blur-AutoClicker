@@ -84,6 +84,14 @@ pub struct Macro {
 }
 
 impl Macro {
+    /// True when the macro replays any of these keys. Its hotkeys can then
+    /// only be trusted from physical input while it plays.
+    pub fn presses_any(&self, vks: &[u16]) -> bool {
+        self.events
+            .iter()
+            .any(|e| matches!(e.kind, MacroEventKind::Key { vk, .. } if vks.contains(&vk)))
+    }
+
     pub fn new(name: impl Into<String>, duration_us: u64, events: Vec<MacroEvent>) -> Self {
         Self {
             file_type: MACRO_FILE_TYPE.to_string(),
@@ -264,6 +272,17 @@ mod tests {
             extended: false,
             down,
         }
+    }
+
+    #[test]
+    fn presses_any_finds_replayed_keys() {
+        let m = Macro::new(
+            "t",
+            10,
+            vec![ev(0, key(0x41, true)), ev(5, key(0x41, false))],
+        );
+        assert!(m.presses_any(&[0x41]));
+        assert!(!m.presses_any(&[0x79]));
     }
 
     #[test]

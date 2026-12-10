@@ -131,3 +131,61 @@ export const TrashIcon = () => (
     <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
   </Icon>
 );
+
+export const PencilIcon = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+    <path d="m15 5 4 4" />
+  </Icon>
+);
+
+export const ArrowLeftIcon = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="m12 19-7-7 7-7" />
+    <path d="M19 12H5" />
+  </Icon>
+);
+
+export const PlusIcon = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M5 12h14" />
+    <path d="M12 5v14" />
+  </Icon>
+);
+
+export const MouseIcon = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <rect x="5" y="2" width="14" height="20" rx="7" />
+    <path d="M12 6v4" />
+  </Icon>
+);
+
+export const MoveIcon = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M12 2v20" />
+    <path d="m15 19-3 3-3-3" />
+    <path d="m19 9 3 3-3 3" />
+    <path d="M2 12h20" />
+    <path d="m5 9-3 3 3 3" />
+    <path d="m9 5 3-3 3 3" />
+  </Icon>
+);
+
+export const ScrollWheelIcon = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="m7 15 5 5 5-5" />
+    <path d="m7 9 5-5 5 5" />
+  </Icon>
+);
+
+export const ChevronUpIcon = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="m18 15-6-6-6 6" />
+  </Icon>
+);
+
+export const ChevronDownIcon = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="m6 9 6 6 6-6" />
+  </Icon>
+);

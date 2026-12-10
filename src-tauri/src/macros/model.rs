@@ -17,7 +17,7 @@ pub const REL_COALESCE_US: u64 = 1_000;
 /// Absolute moves closer together than this replace the previous one.
 pub const ABS_COALESCE_US: u64 = 1_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MouseButton {
     Left,
@@ -27,7 +27,7 @@ pub enum MouseButton {
     X2,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "k", rename_all = "camelCase")]
 pub enum MacroEventKind {
     /// Cursor position in virtual-screen pixels (desktop use, visible cursor).
@@ -57,7 +57,7 @@ pub enum MacroEventKind {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MacroEvent {
     /// Microseconds since the recording started.
     pub t: u64,

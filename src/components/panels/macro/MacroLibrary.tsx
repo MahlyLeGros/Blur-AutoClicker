@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { describeEntry, type LibraryEntry } from "../../../macroModel";
-import { TrashIcon } from "./MacroIcons";
+import { PencilIcon, TrashIcon } from "./MacroIcons";
 
 interface Props {
   entries: LibraryEntry[];
@@ -10,6 +10,7 @@ interface Props {
   onSelect: (id: string) => void;
   onRename: (id: string, name: string) => void;
   onDelete: (id: string) => void;
+  onEdit: (entry: LibraryEntry) => void;
 }
 
 /** Saved macros: click to load, double-click the name to rename. */
@@ -21,6 +22,7 @@ export default function MacroLibrary({
   onSelect,
   onRename,
   onDelete,
+  onEdit,
 }: Props) {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -108,6 +110,18 @@ export default function MacroLibrary({
                 </span>
               )}
               <span className="macro-library-meta">{describeEntry(entry)}</span>
+              <button
+                type="button"
+                className="macro-library-delete macro-library-edit"
+                title="Edit the steps and delays"
+                aria-label={`Edit ${entry.name}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onEdit(entry);
+                }}
+              >
+                <PencilIcon size={14} />
+              </button>
               <button
                 type="button"
                 className="macro-library-delete"

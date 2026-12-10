@@ -49,6 +49,7 @@ import {
   StopIcon,
   TimerIcon,
 } from "./MacroIcons";
+import MacroEditor from "./MacroEditor";
 import MacroLibrary from "./MacroLibrary";
 import "./MacroPanel.css";
 
@@ -146,6 +147,7 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
   );
   const [error, setError] = useState<string | null>(null);
   const [library, setLibrary] = useState<LibraryEntry[]>([]);
+  const [editing, setEditing] = useState<LibraryEntry | null>(null);
   const recordInputRef = useRef<HotkeyCaptureInputHandle>(null);
   const playInputRef = useRef<HotkeyCaptureInputHandle>(null);
   const settingsRef = useRef(settings);
@@ -315,6 +317,17 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
   const message = error ?? status.message;
   const emptyHint = `Press ${settings.recordHotkey.toUpperCase()} to record a macro. Every recording is saved here; click one to load it.`;
 
+  if (editing) {
+    return (
+      <MacroEditor
+        id={editing.id}
+        name={editing.name}
+        onClose={() => setEditing(null)}
+        onSaved={applyStatus}
+      />
+    );
+  }
+
   return (
     <div className="adv-panel adv-panel-text adv-panel--grid macro-panel">
       <div className="adv-sectioncontainer macro-card">
@@ -339,6 +352,7 @@ export default function MacroPanel({ clickerHotkey, clickerRunning }: Props) {
           onSelect={handleSelect}
           onRename={handleRename}
           onDelete={handleDelete}
+          onEdit={setEditing}
         />
         <div className="macro-actions">
           <button

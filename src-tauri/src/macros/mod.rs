@@ -4,10 +4,12 @@
 //! - `playback`: playback options and rules (pure, tested)
 //! - `guard`: anti-cheat blocklist (pure, tested)
 //! - `settings`: hotkeys and playback preferences (pure, tested)
+//! - `edit`: editor steps, with movement grouped (pure, tested)
 //! - `library`: saved recordings listed in the Macro tab (pure parts, tested)
 //! - `recorder` / `player` / `native`: the Windows side
 //! - this file: the controller the Tauri commands talk to
 
+pub mod edit;
 pub mod guard;
 pub mod library;
 pub mod model;
@@ -763,6 +765,39 @@ pub fn rename_in_library(app: &AppHandle, id: &str, name: &str) -> AppResult<Mac
     Ok(current_status())
 }
 
+pub fn open_in_editor(app: &AppHandle, id: &str) -> AppResult<edit::MacroDraft> {
+    Ok(edit::to_draft(&read_library_macro(app, id)?))
+}
+
+pub fn save_from_editor(
+    app: &AppHandle,
+    id: &str,
+    draft: &edit::MacroDraft,
+) -> AppResult<MacroStatus> {
+    let source = read_library_macro(app, id)?;
+    let mut mac =
+        edit::from_draft(&source, draft, native::scan_for_vk).map_err(AppError::InvalidSetting)?;
+    mac.name = source.name.clone();
+    if mac.is_empty() {
+        return Err(AppError::InvalidSetting(
+            "A macro needs at least one action".into(),
+        ));
+    }
+    std::fs::write(
+        library_path(app, id)?,
+        mac.to_json().map_err(AppError::InvalidSetting)?,
+    )?;
+    with_ctrl(|c| {
+        // A playing macro keeps its own copy and finishes unchanged.
+        if c.current_id.as_deref() == Some(id) {
+            c.current = Some(Arc::new(mac));
+        }
+        c.library_rev += 1;
+    });
+    emit(app);
+    Ok(current_status())
+}
+
 pub fn delete_from_library(app: &AppHandle, id: &str) -> AppResult<MacroStatus> {
     let path = library_path(app, id)?;
     with_ctrl(|c| -> AppResult<()> {
@@ -836,6 +871,20 @@ pub fn macro_select(app: AppHandle, id: String) -> AppResult<MacroStatus> {
 #[tauri::command]
 pub fn macro_rename(app: AppHandle, id: String, name: String) -> AppResult<MacroStatus> {
     rename_in_library(&app, &id, &name)
+}
+
+#[tauri::command]
+pub fn macro_edit_open(app: AppHandle, id: String) -> AppResult<edit::MacroDraft> {
+    open_in_editor(&app, &id)
+}
+
+#[tauri::command]
+pub fn macro_edit_save(
+    app: AppHandle,
+    id: String,
+    draft: edit::MacroDraft,
+) -> AppResult<MacroStatus> {
+    save_from_editor(&app, &id, &draft)
 }
 
 #[tauri::command]

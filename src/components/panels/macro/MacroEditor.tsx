@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -19,6 +20,7 @@ import {
   insertStep,
   keyName,
   moveStep,
+  moveStepTo,
   newStep,
   removeStep,
   replaceStep,
@@ -32,8 +34,7 @@ import {
 import type { MacroStatus } from "../../../macroModel";
 import {
   ArrowLeftIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
+  GripIcon,
   GamepadIcon,
   KeyboardIcon,
   MouseIcon,
@@ -237,6 +238,92 @@ export default function MacroEditor({ id, name, onClose, onSaved }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [capturing]);
 
+  // Drag and drop: the grip starts a drag; `to` is the insertion point
+  // (0 = before the first step, n = after the last one).
+  const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
+  const dragRef = useRef<{ from: number; to: number; y: number } | null>(null);
+
+  const dropIndexAt = (clientY: number): number => {
+    const rows = listRef.current?.querySelectorAll<HTMLElement>("[data-index]");
+    if (!rows) return 0;
+    for (const row of rows) {
+      const rect = row.getBoundingClientRect();
+      if (clientY < rect.top + rect.height / 2)
+        return Number(row.dataset.index);
+    }
+    return rows.length;
+  };
+
+  const startDrag = (event: ReactPointerEvent<HTMLElement>, index: number) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSelected(index);
+    const state = { from: index, to: index, y: event.clientY };
+    dragRef.current = state;
+    setDrag({ from: index, to: index });
+
+    let frame = 0;
+    // Scroll the list while the pointer is near its top or bottom edge.
+    const autoScroll = () => {
+      const list = listRef.current;
+      const current = dragRef.current;
+      if (!list || !current) return;
+      const rect = list.getBoundingClientRect();
+      const edge = 28;
+      let delta = 0;
+      if (current.y < rect.top + edge)
+        delta = -Math.ceil((rect.top + edge - current.y) / 3);
+      if (current.y > rect.bottom - edge)
+        delta = Math.ceil((current.y - rect.bottom + edge) / 3);
+      if (delta) {
+        list.scrollTop += delta;
+        current.to = dropIndexAt(current.y);
+        setDrag({ from: current.from, to: current.to });
+      }
+      frame = requestAnimationFrame(autoScroll);
+    };
+    frame = requestAnimationFrame(autoScroll);
+
+    const onMove = (e: PointerEvent) => {
+      const current = dragRef.current;
+      if (!current) return;
+      current.y = e.clientY;
+      const to = dropIndexAt(e.clientY);
+      if (to !== current.to) {
+        current.to = to;
+        setDrag({ from: current.from, to });
+      }
+    };
+    const finish = (commit: boolean) => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKey, true);
+      const current = dragRef.current;
+      dragRef.current = null;
+      setDrag(null);
+      if (!commit || !current) return;
+      const { from, to } = current;
+      if (to === from || to === from + 1) return;
+      update((d) => ({ ...d, steps: moveStepTo(d.steps, from, to) }));
+      setSelected(to > from ? to - 1 : to);
+    };
+    const onUp = () => finish(true);
+    const onCancel = () => finish(false);
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        finish(false);
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKey, true);
+  };
+
   const add = (kind: NewStepKind) => {
     if (!draft) return;
     const at = selected === null ? draft.steps.length : selected + 1;
@@ -348,9 +435,53 @@ export default function MacroEditor({ id, name, onClose, onSaved }: Props) {
               <div
                 key={index}
                 data-index={index}
-                className={`macro-ed-row ${selected === index ? "selected" : ""}`}
+                className={[
+                  "macro-ed-row",
+                  selected === index ? "selected" : "",
+                  drag?.from === index ? "dragging" : "",
+                  drag && drag.to === index ? "drop-before" : "",
+                  drag &&
+                  index === draft.steps.length - 1 &&
+                  drag.to === index + 1
+                    ? "drop-after"
+                    : "",
+                ].join(" ")}
                 onClick={() => setSelected(index)}
               >
+                <span
+                  className="macro-ed-grip"
+                  role="button"
+                  tabIndex={0}
+                  title="Drag to move this step (or Alt+Up/Down)"
+                  aria-label={`Move step ${index + 1}`}
+                  onPointerDown={(event) => startDrag(event, index)}
+                  onKeyDown={(event) => {
+                    const offset =
+                      event.key === "ArrowUp"
+                        ? -1
+                        : event.key === "ArrowDown"
+                          ? 1
+                          : 0;
+                    if (!offset || !event.altKey) return;
+                    event.preventDefault();
+                    const target = index + offset;
+                    if (target < 0 || target >= draft.steps.length) return;
+                    update((d) => ({
+                      ...d,
+                      steps: moveStep(d.steps, index, offset as -1 | 1),
+                    }));
+                    setSelected(target);
+                    requestAnimationFrame(() =>
+                      (
+                        listRef.current?.querySelector(
+                          `[data-index="${target}"] .macro-ed-grip`,
+                        ) as HTMLElement | null
+                      )?.focus(),
+                    );
+                  }}
+                >
+                  <GripIcon />
+                </span>
                 <span className="macro-ed-index">{index + 1}</span>
                 <span className="macro-ed-wait" title="Wait before this step">
                   <TimerIcon />
@@ -489,38 +620,6 @@ export default function MacroEditor({ id, name, onClose, onSaved }: Props) {
                 <div className="macro-ed-tools">
                   <button
                     type="button"
-                    title="Move up"
-                    aria-label="Move up"
-                    disabled={index === 0}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      update((d) => ({
-                        ...d,
-                        steps: moveStep(d.steps, index, -1),
-                      }));
-                      setSelected(index - 1);
-                    }}
-                  >
-                    <ChevronUpIcon size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    title="Move down"
-                    aria-label="Move down"
-                    disabled={index === draft.steps.length - 1}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      update((d) => ({
-                        ...d,
-                        steps: moveStep(d.steps, index, 1),
-                      }));
-                      setSelected(index + 1);
-                    }}
-                  >
-                    <ChevronDownIcon size={14} />
-                  </button>
-                  <button
-                    type="button"
                     className="macro-ed-remove"
                     title="Remove this step"
                     aria-label="Remove this step"
@@ -540,6 +639,7 @@ export default function MacroEditor({ id, name, onClose, onSaved }: Props) {
             ))}
             {draft && (
               <div className="macro-ed-row macro-ed-row--end">
+                <span className="macro-ed-grip macro-ed-grip--blank" />
                 <span className="macro-ed-index" />
                 <span
                   className="macro-ed-wait"

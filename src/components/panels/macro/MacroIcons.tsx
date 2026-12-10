@@ -178,14 +178,13 @@ export const ScrollWheelIcon = ({ size }: { size?: number }) => (
   </Icon>
 );
 
-export const ChevronUpIcon = ({ size }: { size?: number }) => (
+export const GripIcon = ({ size }: { size?: number }) => (
   <Icon size={size}>
-    <path d="m18 15-6-6-6 6" />
-  </Icon>
-);
-
-export const ChevronDownIcon = ({ size }: { size?: number }) => (
-  <Icon size={size}>
-    <path d="m6 9 6 6 6-6" />
+    <circle cx="9" cy="5" r="1" />
+    <circle cx="9" cy="12" r="1" />
+    <circle cx="9" cy="19" r="1" />
+    <circle cx="15" cy="5" r="1" />
+    <circle cx="15" cy="12" r="1" />
+    <circle cx="15" cy="19" r="1" />
   </Icon>
 );

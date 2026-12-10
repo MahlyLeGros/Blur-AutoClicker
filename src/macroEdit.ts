@@ -290,3 +290,21 @@ export function moveStep(
   [next[index], next[target]] = [next[target], next[index]];
   return next;
 }
+
+/**
+ * Moves the step at `from` to the insertion point `to` (0 = first,
+ * steps.length = last), as a drag and drop does.
+ */
+export function moveStepTo(
+  steps: EditStep[],
+  from: number,
+  to: number,
+): EditStep[] {
+  if (from < 0 || from >= steps.length) return steps;
+  const target = Math.max(0, Math.min(steps.length, to));
+  if (target === from || target === from + 1) return steps;
+  const next = [...steps];
+  const [moved] = next.splice(from, 1);
+  next.splice(target > from ? target - 1 : target, 0, moved);
+  return next;
+}

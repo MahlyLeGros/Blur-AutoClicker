@@ -6,6 +6,7 @@ import {
   insertStep,
   keyName,
   moveStep,
+  moveStepTo,
   newStep,
   totalMs,
   vkFromKeyEvent,
@@ -79,5 +80,20 @@ describe("macroEdit", () => {
     ]);
     expect(moveStep(added, 0, 1).map((s) => s.type)[0]).toBe("button");
     expect(moveStep(added, 0, -1)).toBe(added);
+  });
+
+  it("drops a dragged step at the insertion point", () => {
+    const types = (steps: { type: string }[]) => steps.map((s) => s.type);
+    expect(types(moveStepTo(draft.steps, 0, 3))).toEqual([
+      "move",
+      "wheel",
+      "key",
+    ]);
+    expect(types(moveStepTo(draft.steps, 2, 0))).toEqual([
+      "wheel",
+      "key",
+      "move",
+    ]);
+    expect(moveStepTo(draft.steps, 1, 2)).toBe(draft.steps);
   });
 });

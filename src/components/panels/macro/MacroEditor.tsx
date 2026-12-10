@@ -238,38 +238,71 @@ export default function MacroEditor({ id, name, onClose, onSaved }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [capturing]);
 
-  // Drag and drop: the grip starts a drag; `to` is the insertion point
-  // (0 = before the first step, n = after the last one).
-  const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
-  const dragRef = useRef<{ from: number; to: number; y: number } | null>(null);
-
-  const dropIndexAt = (clientY: number): number => {
-    const rows = listRef.current?.querySelectorAll<HTMLElement>("[data-index]");
-    if (!rows) return 0;
-    for (const row of rows) {
-      const rect = row.getBoundingClientRect();
-      if (clientY < rect.top + rect.height / 2)
-        return Number(row.dataset.index);
-    }
-    return rows.length;
-  };
+  // Drag and drop: the grip lifts the row, which then follows the pointer
+  // while the other rows slide aside to show where it will land.
+  const [drag, setDrag] = useState<{
+    from: number;
+    final: number;
+    dy: number;
+    pitch: number;
+  } | null>(null);
+  const dragRef = useRef<{
+    from: number;
+    final: number;
+    y: number;
+    startY: number;
+    startScroll: number;
+    pitch: number;
+    centers: number[];
+  } | null>(null);
 
   const startDrag = (event: ReactPointerEvent<HTMLElement>, index: number) => {
-    if (event.button !== 0) return;
+    const list = listRef.current;
+    if (event.button !== 0 || !list) return;
     event.preventDefault();
     event.stopPropagation();
     setSelected(index);
-    const state = { from: index, to: index, y: event.clientY };
+    const rows = [...list.querySelectorAll<HTMLElement>("[data-index]")];
+    // Layout before anything moves: row centers in list content coordinates.
+    const centers = rows.map((r) => r.offsetTop + r.offsetHeight / 2);
+    const pitch =
+      rows.length > 1
+        ? rows[1].offsetTop - rows[0].offsetTop
+        : rows[index].offsetHeight;
+    const state = {
+      from: index,
+      final: index,
+      y: event.clientY,
+      startY: event.clientY,
+      startScroll: list.scrollTop,
+      pitch,
+      centers,
+    };
     dragRef.current = state;
-    setDrag({ from: index, to: index });
+
+    const refresh = () => {
+      const current = dragRef.current;
+      const el = listRef.current;
+      if (!current || !el) return;
+      const dy =
+        current.y - current.startY + (el.scrollTop - current.startScroll);
+      const center = current.centers[current.from] + dy;
+      let final = 0;
+      current.centers.forEach((c, i) => {
+        if (i !== current.from && c < center) final += 1;
+      });
+      current.final = final;
+      setDrag({ from: current.from, final, dy, pitch: current.pitch });
+    };
+    refresh();
 
     let frame = 0;
     // Scroll the list while the pointer is near its top or bottom edge.
     const autoScroll = () => {
-      const list = listRef.current;
+      const el = listRef.current;
       const current = dragRef.current;
-      if (!list || !current) return;
-      const rect = list.getBoundingClientRect();
+      if (!el || !current) return;
+      const rect = el.getBoundingClientRect();
       const edge = 28;
       let delta = 0;
       if (current.y < rect.top + edge)
@@ -277,23 +310,18 @@ export default function MacroEditor({ id, name, onClose, onSaved }: Props) {
       if (current.y > rect.bottom - edge)
         delta = Math.ceil((current.y - rect.bottom + edge) / 3);
       if (delta) {
-        list.scrollTop += delta;
-        current.to = dropIndexAt(current.y);
-        setDrag({ from: current.from, to: current.to });
+        const before = el.scrollTop;
+        el.scrollTop += delta;
+        if (el.scrollTop !== before) refresh();
       }
       frame = requestAnimationFrame(autoScroll);
     };
     frame = requestAnimationFrame(autoScroll);
 
     const onMove = (e: PointerEvent) => {
-      const current = dragRef.current;
-      if (!current) return;
-      current.y = e.clientY;
-      const to = dropIndexAt(e.clientY);
-      if (to !== current.to) {
-        current.to = to;
-        setDrag({ from: current.from, to });
-      }
+      if (!dragRef.current) return;
+      dragRef.current.y = e.clientY;
+      refresh();
     };
     const finish = (commit: boolean) => {
       cancelAnimationFrame(frame);
@@ -304,11 +332,13 @@ export default function MacroEditor({ id, name, onClose, onSaved }: Props) {
       const current = dragRef.current;
       dragRef.current = null;
       setDrag(null);
-      if (!commit || !current) return;
-      const { from, to } = current;
-      if (to === from || to === from + 1) return;
-      update((d) => ({ ...d, steps: moveStepTo(d.steps, from, to) }));
-      setSelected(to > from ? to - 1 : to);
+      if (!commit || !current || current.final === current.from) return;
+      const { from, final } = current;
+      update((d) => ({
+        ...d,
+        steps: moveStepTo(d.steps, from, final > from ? final + 1 : final),
+      }));
+      setSelected(final);
     };
     const onUp = () => finish(true);
     const onCancel = () => finish(false);
@@ -322,6 +352,17 @@ export default function MacroEditor({ id, name, onClose, onSaved }: Props) {
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
     window.addEventListener("keydown", onKey, true);
+  };
+
+  /** Where a row is drawn during a drag. */
+  const dragOffset = (index: number): number => {
+    if (!drag) return 0;
+    if (index === drag.from) return drag.dy;
+    if (drag.final > drag.from && index > drag.from && index <= drag.final)
+      return -drag.pitch;
+    if (drag.final < drag.from && index >= drag.final && index < drag.from)
+      return drag.pitch;
+    return 0;
   };
 
   const add = (kind: NewStepKind) => {
@@ -438,14 +479,16 @@ export default function MacroEditor({ id, name, onClose, onSaved }: Props) {
                 className={[
                   "macro-ed-row",
                   selected === index ? "selected" : "",
-                  drag?.from === index ? "dragging" : "",
-                  drag && drag.to === index ? "drop-before" : "",
-                  drag &&
-                  index === draft.steps.length - 1 &&
-                  drag.to === index + 1
-                    ? "drop-after"
-                    : "",
+                  drag ? "sorting" : "",
+                  drag?.from === index ? "lifted" : "",
                 ].join(" ")}
+                style={
+                  drag
+                    ? {
+                        transform: `translateY(${dragOffset(index)}px)${drag.from === index ? " scale(1.015)" : ""}`,
+                      }
+                    : undefined
+                }
                 onClick={() => setSelected(index)}
               >
                 <span

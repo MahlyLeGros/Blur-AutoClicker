@@ -485,7 +485,7 @@ export default function MacroEditor({ id, name, onClose, onSaved }: Props) {
                 style={
                   drag
                     ? {
-                        transform: `translateY(${dragOffset(index)}px)${drag.from === index ? " scale(1.015)" : ""}`,
+                        transform: `translateY(${dragOffset(index)}px)`,
                       }
                     : undefined
                 }

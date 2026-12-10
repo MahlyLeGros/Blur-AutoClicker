@@ -218,6 +218,26 @@ impl RecordingBuffer {
         self.events.push(ev);
     }
 
+    /// Merges events from another source (time ordered) into the buffer,
+    /// keeping time order. Events at the same time keep the buffer's first.
+    pub fn merge_events(&mut self, other: Vec<MacroEvent>) {
+        let mine = std::mem::take(&mut self.events);
+        let mut merged = Vec::with_capacity(mine.len() + other.len());
+        let (mut a, mut b) = (mine.into_iter().peekable(), other.into_iter().peekable());
+        loop {
+            let take_mine = match (a.peek(), b.peek()) {
+                (Some(x), Some(y)) => x.t <= y.t,
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (None, None) => break,
+            };
+            let next = if take_mine { a.next() } else { b.next() };
+            merged.extend(next);
+        }
+        merged.truncate(MAX_EVENTS);
+        self.events = merged;
+    }
+
     /// Drops the stop hotkey from the end of the recording, plus any mouse
     /// movement after it was pressed. Only the tail after the last "real"
     /// event (click, wheel, other key) is looked at.
@@ -272,6 +292,19 @@ mod tests {
             extended: false,
             down,
         }
+    }
+
+    #[test]
+    fn merged_events_stay_in_time_order() {
+        let mut b = RecordingBuffer::new();
+        b.push(ev(0, MacroEventKind::MoveRel { dx: 1, dy: 0 }));
+        b.push(ev(5_000, MacroEventKind::MoveRel { dx: 1, dy: 0 }));
+        b.merge_events(vec![
+            ev(2_000, key(0x41, true)),
+            ev(9_000, key(0x41, false)),
+        ]);
+        let times: Vec<u64> = b.finish("t", 9_000).events.iter().map(|e| e.t).collect();
+        assert_eq!(times, [0, 2_000, 5_000, 9_000]);
     }
 
     #[test]

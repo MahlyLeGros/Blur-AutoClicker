@@ -3,7 +3,8 @@
 //! Two sources run side by side:
 //! - low-level hooks for clicks, wheel, keys and the cursor position;
 //! - Raw Input for mouse movement, which still reports motion when a game
-//!   hides or locks the cursor.
+//!   hides or locks the cursor, and for keys, kept aside and used only when
+//!   the keyboard hook saw no key at all (some setups never call it).
 //!
 //! Input injected by this app (AUTOCLICKER_EXTRA_INFO) is ignored, and so is
 //! raw input with no physical device behind it.
@@ -20,7 +21,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::{
     GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
-    RIDEV_INPUTSINK, RIDEV_REMOVE, RID_INPUT, RIM_TYPEMOUSE,
+    RIDEV_INPUTSINK, RIDEV_REMOVE, RID_INPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
@@ -39,6 +40,10 @@ struct Session {
     start: Instant,
     start_pos: Option<(i32, i32)>,
     buffer: RecordingBuffer,
+    /// Keys from the keyboard hook.
+    hook_keys: usize,
+    /// Keys from Raw Input, merged in only if the hook saw none.
+    raw_keys: Vec<MacroEvent>,
 }
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
@@ -48,7 +53,39 @@ fn push(kind: MacroEventKind) {
     let mut guard = SESSION.lock().unwrap_or_else(poisoned_inner);
     if let Some(s) = guard.as_mut() {
         let t = s.start.elapsed().as_micros() as u64;
+        if matches!(kind, MacroEventKind::Key { .. }) {
+            s.hook_keys += 1;
+        }
         s.buffer.push(MacroEvent { t, kind });
+    }
+}
+
+fn push_raw_key(kind: MacroEventKind) {
+    let mut guard = SESSION.lock().unwrap_or_else(poisoned_inner);
+    if let Some(s) = guard.as_mut() {
+        let t = s.start.elapsed().as_micros() as u64;
+        if s.raw_keys.len() < super::model::MAX_EVENTS {
+            s.raw_keys.push(MacroEvent { t, kind });
+        }
+    }
+}
+
+// RAWKEYBOARD.Flags bits.
+const RI_KEY_BREAK: u16 = 0x01;
+const RI_KEY_E0: u16 = 0x02;
+const RI_KEY_E1: u16 = 0x04;
+
+/// Raw Input reports Shift, Ctrl and Alt without their side; the hook (and
+/// hotkey matching) use the left/right codes.
+fn sided_vk(vk: u16, scan: u16, e0: bool) -> u16 {
+    match vk {
+        0x10 if scan == 0x36 => 0xA1,
+        0x10 => 0xA0,
+        0x11 if e0 => 0xA3,
+        0x11 => 0xA2,
+        0x12 if e0 => 0xA5,
+        0x12 => 0xA4,
+        _ => vk,
     }
 }
 
@@ -128,6 +165,27 @@ unsafe extern "system" fn raw_wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARA
             &mut size,
             std::mem::size_of::<RAWINPUTHEADER>() as u32,
         );
+        if read != u32::MAX
+            && raw.header.dwType == RIM_TYPEKEYBOARD
+            && !raw.header.hDevice.is_null()
+        {
+            let kb = raw.data.keyboard;
+            // 0xFF marks fake keys sent alongside some real ones.
+            if kb.VKey != 0
+                && kb.VKey < 0xFF
+                && kb.ExtraInformation as usize != AUTOCLICKER_EXTRA_INFO
+            {
+                let e0 = kb.Flags & RI_KEY_E0 != 0;
+                if kb.Flags & RI_KEY_E1 == 0 {
+                    push_raw_key(MacroEventKind::Key {
+                        vk: sided_vk(kb.VKey, kb.MakeCode, e0),
+                        scan: kb.MakeCode,
+                        extended: e0,
+                        down: kb.Flags & RI_KEY_BREAK == 0,
+                    });
+                }
+            }
+        }
         if read != u32::MAX && raw.header.dwType == RIM_TYPEMOUSE && !raw.header.hDevice.is_null() {
             let mouse = raw.data.mouse;
             if mouse.usFlags & MOUSE_MOVE_ABSOLUTE_FLAG == 0
@@ -162,6 +220,8 @@ pub fn start() -> Result<RecorderHandle, String> {
         start: Instant::now(),
         start_pos: super::native::current_cursor_position(),
         buffer: RecordingBuffer::new(),
+        hook_keys: 0,
+        raw_keys: Vec::new(),
     });
 
     let (tx, rx) = mpsc::channel::<Result<u32, String>>();
@@ -220,14 +280,25 @@ unsafe fn run_thread(ready: mpsc::Sender<Result<u32, String>>) {
 
     let mut raw_registered = false;
     if !hwnd.is_null() {
-        let dev = RAWINPUTDEVICE {
-            usUsagePage: 0x01,
-            usUsage: 0x02,
-            dwFlags: RIDEV_INPUTSINK,
-            hwndTarget: hwnd,
-        };
-        raw_registered =
-            RegisterRawInputDevices(&dev, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32) != 0;
+        let devs = [
+            RAWINPUTDEVICE {
+                usUsagePage: 0x01,
+                usUsage: 0x02,
+                dwFlags: RIDEV_INPUTSINK,
+                hwndTarget: hwnd,
+            },
+            RAWINPUTDEVICE {
+                usUsagePage: 0x01,
+                usUsage: 0x06,
+                dwFlags: RIDEV_INPUTSINK,
+                hwndTarget: hwnd,
+            },
+        ];
+        raw_registered = RegisterRawInputDevices(
+            devs.as_ptr(),
+            devs.len() as u32,
+            std::mem::size_of::<RAWINPUTDEVICE>() as u32,
+        ) != 0;
     }
     if !raw_registered {
         log::warn!("[Macro] Raw input unavailable, in-game mouse movement will not be recorded");
@@ -277,13 +348,18 @@ unsafe fn cleanup(mouse_hook: HHOOK, kb_hook: HHOOK, hwnd: HWND, raw_registered:
         UnhookWindowsHookEx(kb_hook);
     }
     if raw_registered {
-        let dev = RAWINPUTDEVICE {
+        let remove = |usage| RAWINPUTDEVICE {
             usUsagePage: 0x01,
-            usUsage: 0x02,
+            usUsage: usage,
             dwFlags: RIDEV_REMOVE,
             hwndTarget: std::ptr::null_mut(),
         };
-        RegisterRawInputDevices(&dev, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32);
+        let devs = [remove(0x02), remove(0x06)];
+        RegisterRawInputDevices(
+            devs.as_ptr(),
+            devs.len() as u32,
+            std::mem::size_of::<RAWINPUTDEVICE>() as u32,
+        );
     }
     if !hwnd.is_null() {
         DestroyWindow(hwnd);
@@ -307,6 +383,15 @@ impl RecorderHandle {
                 let duration = s.start.elapsed().as_micros() as u64;
                 let truncated = s.buffer.truncated();
                 let mut buffer = s.buffer;
+                log::info!(
+                    "[Macro] Keys seen: {} by the hook, {} by Raw Input",
+                    s.hook_keys,
+                    s.raw_keys.len()
+                );
+                if s.hook_keys == 0 && !s.raw_keys.is_empty() {
+                    log::warn!("[Macro] Keyboard hook saw no keys, using Raw Input keys");
+                    buffer.merge_events(s.raw_keys);
+                }
                 buffer.strip_leading_keys(hotkey_vks);
                 buffer.strip_trailing_keys(hotkey_vks);
                 if buffer.is_empty() {

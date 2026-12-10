@@ -9,6 +9,7 @@ import {
   newStep,
   totalMs,
   vkFromKeyEvent,
+  type KeyStep,
   type MacroDraft,
 } from "../macroEdit";
 
@@ -17,7 +18,11 @@ const draft: MacroDraft = {
   base: "x",
   endDelayMs: 100,
   steps: [
-    { ...newStep("key"), delayMs: 10, holdMs: 50 },
+    {
+      ...(newStep("key") as KeyStep & { delayMs: number }),
+      delayMs: 10,
+      holdMs: 50,
+    },
     {
       type: "move",
       first: 2,

@@ -6,6 +6,10 @@
 //! followed straight away by its release becomes a single "press" step with a
 //! hold time. Every step carries the delay since the previous step ended.
 //!
+//! On the desktop the recorder logs both the cursor position and the raw
+//! movement of the same gesture, interleaved, so a move step takes every
+//! kind of movement and only ends at a pause or at another action.
+//!
 //! Pure Rust, so it can be unit tested anywhere.
 
 use std::collections::hash_map::DefaultHasher;
@@ -17,7 +21,7 @@ use super::model::{Macro, MacroEvent, MacroEventKind, MouseButton, MAX_EVENTS};
 
 /// A pause inside a run of movement longer than this starts a new move step,
 /// so the pause becomes an editable delay.
-pub const MOVE_SPLIT_GAP_US: u64 = 250_000;
+pub const MOVE_SPLIT_GAP_US: u64 = 400_000;
 /// Longest delay, hold or move duration the editor accepts (one hour).
 pub const MAX_STEP_MS: f64 = 3_600_000.0;
 /// Most steps a saved draft may hold.
@@ -115,17 +119,15 @@ pub fn fingerprint(mac: &Macro) -> String {
     format!("{:016x}", h.finish())
 }
 
-fn move_kind(kind: &MacroEventKind) -> Option<bool> {
-    match kind {
-        MacroEventKind::MoveAbs { .. } => Some(false),
-        MacroEventKind::MoveRel { .. } => Some(true),
-        _ => None,
-    }
+fn is_move(kind: &MacroEventKind) -> bool {
+    matches!(
+        kind,
+        MacroEventKind::MoveAbs { .. } | MacroEventKind::MoveRel { .. }
+    )
 }
 
 fn move_step(events: &[MacroEvent], first: usize, last: usize) -> Step {
     let run = &events[first..=last];
-    let relative = move_kind(&run[0].kind) == Some(true);
     let (mut dx, mut dy) = (0i64, 0i64);
     let mut from = None;
     let mut to = None;
@@ -146,7 +148,8 @@ fn move_step(events: &[MacroEvent], first: usize, last: usize) -> Step {
         first,
         last,
         count: run.len(),
-        relative,
+        // Only raw movement: a 3D game held the mouse.
+        relative: from.is_none(),
         duration_ms: us_to_ms(run[run.len() - 1].t - run[0].t),
         from,
         to,
@@ -163,10 +166,10 @@ pub fn to_draft(mac: &Macro) -> MacroDraft {
     let mut i = 0;
     while i < ev.len() {
         let start = ev[i].t;
-        let (step, end, next) = if let Some(rel) = move_kind(&ev[i].kind) {
+        let (step, end, next) = if is_move(&ev[i].kind) {
             let mut j = i;
             while j + 1 < ev.len()
-                && move_kind(&ev[j + 1].kind) == Some(rel)
+                && is_move(&ev[j + 1].kind)
                 && ev[j + 1].t - ev[j].t <= MOVE_SPLIT_GAP_US
             {
                 j += 1;
@@ -266,7 +269,7 @@ pub fn from_draft(
                 let run = source
                     .events
                     .get(first..=last)
-                    .filter(|r| r.iter().all(|e| move_kind(&e.kind).is_some()))
+                    .filter(|r| r.iter().all(|e| is_move(&e.kind)))
                     .ok_or("A mouse move does not match the recording")?;
                 let span = run[run.len() - 1].t - run[0].t;
                 let target = finite(duration_ms, "move duration")?;
@@ -389,12 +392,18 @@ mod tests {
     fn sample() -> Macro {
         let mut events = vec![ev(100_000, key(0x41, true)), ev(180_000, key(0x41, false))];
         for i in 0..1000u64 {
-            events.push(ev(200_000 + i * 1_000, rel(2)));
+            let t = 200_000 + i * 1_000;
+            events.push(ev(t, rel(2)));
+            // The desktop recorder logs the cursor position too.
+            if i % 2 == 0 {
+                let x = i as i32;
+                events.push(ev(t, MacroEventKind::MoveAbs { x, y: 5 }));
+            }
         }
-        events.push(ev(1_500_000, rel(5)));
-        events.push(ev(1_600_000, key(0x57, true)));
-        events.push(ev(1_700_000, rel(1)));
-        events.push(ev(1_800_000, key(0x57, false)));
+        events.push(ev(1_700_000, rel(5)));
+        events.push(ev(1_750_000, key(0x57, true)));
+        events.push(ev(1_800_000, rel(1)));
+        events.push(ev(1_850_000, key(0x57, false)));
         Macro::new("m", 2_000_000, events)
     }
 
@@ -418,7 +427,7 @@ mod tests {
                 _ => "other",
             })
             .collect();
-        // The 300 ms pause splits the movement into two steps.
+        // Cursor and raw movement form one step; the 500 ms pause splits it.
         assert_eq!(kinds, ["press", "move", "move", "down", "move", "up"]);
         assert_eq!(d.steps[0].delay_ms, 100.0);
         match d.steps[0].step {
@@ -430,14 +439,23 @@ mod tests {
                 count,
                 dx,
                 duration_ms,
+                relative,
+                from,
+                to,
                 ..
             } => {
-                assert_eq!((count, dx), (1000, 2000));
+                assert_eq!((count, dx), (1500, 2000));
                 assert_eq!(duration_ms, 999.0);
+                assert!(!relative);
+                assert_eq!((from, to), (Some([0, 5]), Some([998, 5])));
             }
             _ => unreachable!(),
         }
-        assert_eq!(d.end_delay_ms, 200.0);
+        assert_eq!(d.end_delay_ms, 150.0);
+        match d.steps[2].step {
+            Step::Move { relative, .. } => assert!(relative),
+            _ => unreachable!(),
+        }
     }
 
     #[test]
@@ -474,7 +492,7 @@ mod tests {
         assert_eq!(out.events[0].t, 0);
         // Move starts 20 ms after the release and now lasts half as long.
         assert_eq!(out.events[2].t, 100_000);
-        assert_eq!(out.events[1001].t, 100_000 + 499_500);
+        assert_eq!(out.events[1501].t, 100_000 + 499_500);
         assert_eq!(out.events.len(), src.events.len() - 1);
     }
 
